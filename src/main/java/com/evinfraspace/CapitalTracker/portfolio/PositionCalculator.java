@@ -40,11 +40,15 @@ public class PositionCalculator {
 			if (delta.signum() == 0) {
 				continue;
 			}
-			BigDecimal next = quantities.getOrDefault(instrumentId, BigDecimal.ZERO).add(delta);
+			BigDecimal available = quantities.getOrDefault(instrumentId, BigDecimal.ZERO);
+			BigDecimal next = available.add(delta);
 			if (next.signum() < 0) {
 				throw DomainExceptions.insufficientPosition(
-						"Negative position for instrument " + instrumentId
-								+ " after operation " + operation.getId()
+						operation.getAccountId(),
+						instrumentId,
+						delta.negate(),
+						available,
+						operation.getOccurredAt()
 				);
 			}
 			if (next.signum() == 0) {

@@ -36,16 +36,11 @@ public class MarketPriceService {
 		}
 
 		String source = request.source().trim();
-		if (repository.existsByInstrumentIdAndPriceDateAndSource(
-				instrument.getId(),
-				request.priceDate(),
-				source
-		)) {
+		if (repository.existsByInstrumentIdAndPriceDate(instrument.getId(), request.priceDate())) {
 			throw DomainExceptions.conflict(
 					"MARKET_PRICE_EXISTS",
 					"Market price already exists for instrument=" + instrument.getId()
 							+ " date=" + request.priceDate()
-							+ " source=" + source
 			);
 		}
 

@@ -10,7 +10,7 @@
 | `instrument` | Ценные бумаги и инструменты |
 | `operation` | Портфельные операции + валидация по типу |
 | `marketprice` | Дневные рыночные цены |
-| `portfolio` | Расчёт стоимости и изменения портфеля |
+| `portfolio` | Расчёт стоимости и изменения портфеля; проверка временной линии |
 | `common` | Валюта, деньги, ошибки API |
 
 Слои внутри модуля: entity → repository → service → controller + DTO.
@@ -27,6 +27,8 @@
 ### BrokerAccount
 `id`, `name`, `broker` (`T_INVESTMENTS` | `SBER_INVESTMENTS` | `OTHER`), `baseCurrency`, `createdAt`.
 
+При создании операции строка счёта блокируется (`PESSIMISTIC_WRITE` / `SELECT FOR UPDATE`), чтобы два конфликтующих создания не прошли параллельно.
+
 ### Instrument
 `id`, `externalId?`, `ticker`, `name`, `type` (`STOCK` | `BOND` | `FUND` | `CURRENCY` | `OTHER`), `currency`.
 
@@ -37,12 +39,19 @@
 
 Типы: `DEPOSIT`, `WITHDRAWAL`, `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `FEE`, `TAX`, `REDEMPTION`.
 
+**Смысл `amount`:**
+- `BUY` / `SELL`: notional сделки = `quantity × unitPrice` (сервер вычисляет; клиентский `amount` опционален и при наличии должен совпадать).
+- Остальные типы: абсолютная денежная величина операции.
+
+**`fee`:** только для `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `REDEMPTION`. Для `DEPOSIT` / `WITHDRAWAL` / `FEE` / `TAX` — `null` или `0`.
+
 **Идемпотентность импорта:** уникальность `(account_id, external_id)` при непустом `external_id`.
 
 ### MarketPrice
 `id`, `instrument`, `priceDate` (LocalDate), `price`, `currency`, `source`.
 
-Уникальность: `(instrument_id, price_date, source)`.
+Уникальность: `(instrument_id, price_date)` — одна итоговая цена на дату; `source` информационный.
+Миграции: `V1__init_schema.sql`, `V2__harden_market_price_uniqueness.sql`.
 
 ## 3. Структура пакетов
 
@@ -68,6 +77,7 @@ com.evinfraspace.CapitalTracker
 6. Unit-тесты расчётного ядра.
 7. Интеграционные тесты (Testcontainers + PostgreSQL 16).
 8. README, Postman, `mvnw clean test`.
+9. Усиление инвариантов: сумма BUY/SELL, fee, cash ≥ 0, полная timeline, уникальность цены, доменные исключения.
 
 ## 5. Принятые упрощения
 
@@ -79,6 +89,7 @@ com.evinfraspace.CapitalTracker
 - Цены вводятся вручную через API.
 - Оценка на дату: конец календарного дня UTC (`date` 23:59:59.999999999 UTC).
 - Период `(from, to]`: потоки после конца `from` и до конца `to` включительно.
+- Нет маржинальной торговли и коротких позиций.
 
 ## 6. Основные финансовые правила
 
@@ -96,11 +107,15 @@ com.evinfraspace.CapitalTracker
 | TAX | `-amount` |
 | REDEMPTION | `+(amount - fee)` |
 
-`amount` и `fee` всегда ≥ 0. `fee` у `FEE`/`TAX` обычно 0 (сумма в `amount`).
+`amount` и `fee` всегда ≥ 0.
 
 ### Позиция
 
 `BUY` → `+qty`; `SELL`/`REDEMPTION` → `-qty`. Отрицательный остаток запрещён.
+
+### Временная линия (`PortfolioTimelineValidator`)
+
+Перед `save` новой операции: merge + sort (`occurredAt`, `createdAt`, `id`) + replay; cash ≥ 0 и qty ≥ 0 после каждого шага. Проверка и сохранение в одной транзакции.
 
 ### Стоимость на дату
 
@@ -108,6 +123,7 @@ com.evinfraspace.CapitalTracker
 value(D) = cash(D) + Σ quantity(i, D) × lastPrice(i, ≤ D)
 ```
 
+Репозиторий цен возвращает одну запись (`findFirst…OrderByPriceDateDesc`), не весь список.
 Нет подходящей цены → доменная ошибка (не ноль).
 
 ### Изменение портфеля
@@ -119,13 +135,21 @@ residualMarketAndTradingResult =
     investmentResult - dividends - coupons + fees + taxes
 ```
 
-`dividends`/`coupons`/`fees`/`taxes` — суммы `amount` соответствующих типов за период (абсолютные величины).
+`dividends`/`coupons`/`fees`/`taxes` — суммы `amount` соответствующих типов за период (абсолютные величины); `fee` на BUY/SELL/… также входит в `fees`.
 
 Покупка/продажа — преобразование cash ↔ актив, не внешний поток. Внешние потоки — только `DEPOSIT`/`WITHDRAWAL`.
 
 ### Округление
 
-Масштаб денег: 2 знака; количества: до 8; цены: до 8. Режим: `HALF_UP`. Централизовано в `MoneyMath`. Промежуточные суммы позиций не округляются скрыто до финального ответа.
+Масштаб денег: 2 знака; количества: до 8; цены: до 8. Режим: `HALF_UP`. Централизовано в `MoneyMath`. Промежуточные суммы позиций не округляются скрыто до финального ответа. Для BUY/SELL итог `amount = money(quantity × unitPrice)` — единственное явное округление notional.
+
+### HTTP-коды бизнес-ошибок
+
+| Ситуация | Код | HTTP |
+|----------|-----|------|
+| Противоречивый amount / недопустимый fee / форма | `INCONSISTENT_OPERATION_AMOUNT`, `INVALID_OPERATION_FEE`, … | 400 |
+| Отрицательный cash / позиция / таймлайн | `INSUFFICIENT_CASH`, `INSUFFICIENT_POSITION`, `PORTFOLIO_TIMELINE_VIOLATION` | 409 |
+| Дубликат цены на дату | `MARKET_PRICE_EXISTS` | 409 |
 
 ## 7. Критерии готовности
 
@@ -135,5 +159,6 @@ residualMarketAndTradingResult =
 - [x] Unit-тесты покрывают знаки, позиции, формулу результата.
 - [x] Интеграционный сценарий MVP (100k → BUY → цена 1100 → value 101k, result 1k).
 - [x] Второй сценарий с комиссией/доходом/выводом.
+- [x] Инварианты: amount, fee, cash, timeline, market price uniqueness.
 - [x] `.\mvnw.cmd clean test` успешен (при доступном Docker).
 - [x] README и Postman описывают запуск и сценарий.

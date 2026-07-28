@@ -47,4 +47,14 @@ public class BrokerAccountService {
 		return repository.findById(id)
 				.orElseThrow(() -> DomainExceptions.notFound("Broker account not found: " + id));
 	}
+
+	/**
+	 * Loads the account with a row-level pessimistic write lock for the current transaction.
+	 * Serializes concurrent operation creates on the same account without distributed locks.
+	 */
+	@Transactional
+	public BrokerAccount requireAccountForUpdate(UUID id) {
+		return repository.findByIdForUpdate(id)
+				.orElseThrow(() -> DomainExceptions.notFound("Broker account not found: " + id));
+	}
 }

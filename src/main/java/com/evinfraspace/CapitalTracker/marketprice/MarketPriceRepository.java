@@ -11,22 +11,15 @@ import org.springframework.data.repository.query.Param;
 
 public interface MarketPriceRepository extends JpaRepository<MarketPrice, UUID> {
 
-	boolean existsByInstrumentIdAndPriceDateAndSource(UUID instrumentId, LocalDate priceDate, String source);
+	boolean existsByInstrumentIdAndPriceDate(UUID instrumentId, LocalDate priceDate);
 
-	@Query("""
-			select p from MarketPrice p
-			where p.instrumentId = :instrumentId
-			  and p.priceDate <= :asOfDate
-			order by p.priceDate desc
-			""")
-	List<MarketPrice> findCandidatesOnOrBefore(
-			@Param("instrumentId") UUID instrumentId,
-			@Param("asOfDate") LocalDate asOfDate
+	Optional<MarketPrice> findFirstByInstrumentIdAndPriceDateLessThanEqualOrderByPriceDateDesc(
+			UUID instrumentId,
+			LocalDate asOfDate
 	);
 
 	default Optional<MarketPrice> findLatestOnOrBefore(UUID instrumentId, LocalDate asOfDate) {
-		List<MarketPrice> candidates = findCandidatesOnOrBefore(instrumentId, asOfDate);
-		return candidates.stream().findFirst();
+		return findFirstByInstrumentIdAndPriceDateLessThanEqualOrderByPriceDateDesc(instrumentId, asOfDate);
 	}
 
 	@Query("""

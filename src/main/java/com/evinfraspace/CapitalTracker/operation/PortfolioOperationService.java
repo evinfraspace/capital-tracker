@@ -16,7 +16,7 @@ import com.evinfraspace.CapitalTracker.instrument.Instrument;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentService;
 import com.evinfraspace.CapitalTracker.operation.dto.CreateOperationRequest;
 import com.evinfraspace.CapitalTracker.operation.dto.OperationResponse;
-import com.evinfraspace.CapitalTracker.portfolio.PositionCalculator;
+import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator;
 
 @Service
 public class PortfolioOperationService {
@@ -24,25 +24,29 @@ public class PortfolioOperationService {
 	private final PortfolioOperationRepository repository;
 	private final BrokerAccountService accountService;
 	private final InstrumentService instrumentService;
-	private final PositionCalculator positionCalculator;
+	private final PortfolioTimelineValidator timelineValidator;
 
 	public PortfolioOperationService(
 			PortfolioOperationRepository repository,
 			BrokerAccountService accountService,
 			InstrumentService instrumentService,
-			PositionCalculator positionCalculator
+			PortfolioTimelineValidator timelineValidator
 	) {
 		this.repository = repository;
 		this.accountService = accountService;
 		this.instrumentService = instrumentService;
-		this.positionCalculator = positionCalculator;
+		this.timelineValidator = timelineValidator;
 	}
 
+	/**
+	 * Creates an operation after locking the account row (pessimistic write) so concurrent creates
+	 * for the same account serialize: both run full-timeline validation against a consistent snapshot.
+	 */
 	@Transactional
 	public OperationResponse create(CreateOperationRequest request) {
 		OperationValidator.validate(request);
 
-		BrokerAccount account = accountService.requireAccount(request.accountId());
+		BrokerAccount account = accountService.requireAccountForUpdate(request.accountId());
 		if (request.currency() != account.getBaseCurrency()) {
 			throw DomainExceptions.currencyMismatch(
 					"Operation currency " + request.currency()
@@ -71,30 +75,11 @@ public class PortfolioOperationService {
 		}
 
 		BigDecimal fee = request.fee() == null ? MoneyMath.zeroMoney() : MoneyMath.money(request.fee());
-		BigDecimal amount = MoneyMath.money(request.amount());
+		BigDecimal amount = OperationValidator.resolveAmount(request);
 		BigDecimal quantity = request.quantity() == null ? null : MoneyMath.quantity(request.quantity());
 		BigDecimal unitPrice = request.unitPrice() == null ? null : MoneyMath.price(request.unitPrice());
 
-		if (OperationValidator.affectsPosition(request.type())
-				&& (request.type() == OperationType.SELL || request.type() == OperationType.REDEMPTION)) {
-			List<PortfolioOperation> history = repository.findAllByAccountUpTo(
-					account.getId(),
-					request.occurredAt()
-			);
-			BigDecimal available = positionCalculator.quantityAt(
-					history,
-					instrument.getId(),
-					request.occurredAt()
-			);
-			if (available.compareTo(quantity) < 0) {
-				throw DomainExceptions.insufficientPosition(
-						"Cannot " + request.type() + " " + quantity
-								+ " of instrument " + instrument.getId()
-								+ ": available quantity is " + available
-				);
-			}
-		}
-
+		Instant createdAt = Instant.now();
 		PortfolioOperation operation = new PortfolioOperation(
 				UUID.randomUUID(),
 				account.getId(),
@@ -108,8 +93,12 @@ public class PortfolioOperationService {
 				request.currency(),
 				externalId,
 				request.source() == null ? OperationSource.MANUAL : request.source(),
-				Instant.now()
+				createdAt
 		);
+
+		List<PortfolioOperation> existing = repository.findAllByAccountIdOrdered(account.getId());
+		timelineValidator.validateAfterInsert(account.getId(), existing, operation);
+
 		return OperationResponse.from(repository.save(operation));
 	}
 

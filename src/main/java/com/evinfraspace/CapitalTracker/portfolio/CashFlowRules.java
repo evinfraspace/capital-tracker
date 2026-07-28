@@ -8,8 +8,9 @@ import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 /**
  * Single source of truth for cash-flow signs of portfolio operations.
  *
- * <p>amount and fee are always non-negative. BUY/SELL convert cash and assets;
- * only DEPOSIT/WITHDRAWAL are external capital flows.
+ * <p>{@code amount} and {@code fee} are always non-negative. For BUY/SELL, {@code amount} is the
+ * trade notional ({@code quantity × unitPrice}); {@code fee} is applied separately.
+ * Only DEPOSIT/WITHDRAWAL are external capital flows. Margin / negative cash is out of MVP scope.
  */
 public final class CashFlowRules {
 

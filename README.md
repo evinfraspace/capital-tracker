@@ -37,11 +37,60 @@ account / instrument / operation / marketprice / portfolio / common
 * Покупка/продажа — преобразование cash ↔ актив, не внешний поток.
 * Внешние потоки капитала — только `DEPOSIT` и `WITHDRAWAL`.
 * Знаки денежного остатка централизованы в `CashFlowRules`.
-* Позиция вычисляется из истории операций; отрицательный остаток запрещён.
+* Позиция и cash вычисляются из полной истории операций; отрицательные остатки запрещены.
 * Оценка на дату: операции с `occurredAt` ≤ конец дня UTC выбранной даты.
-* Цена: последняя доступная с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`.
+* Цена: ровно одна запись на `(instrument_id, price_date)`; при оценке берётся последняя с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`.
 * Уникальность инструмента: `(ticker, currency)`.
 * Идемпотентность импорта операций: `(account_id, external_id)`.
+
+### Сумма сделки BUY / SELL
+
+```text
+amount = quantity × unitPrice
+```
+
+* `quantity` и `unitPrice` обязательны и положительны.
+* Сервер всегда сохраняет вычисленный `amount` (масштаб денег — 2 знака, `HALF_UP`).
+* Поле `amount` во входном DTO для BUY/SELL необязательно; если клиент его передал, оно должно точно совпадать с `quantity × unitPrice`, иначе `400` (`INCONSISTENT_OPERATION_AMOUNT`).
+* Комиссия (`fee`) **не** входит в `amount` и учитывается отдельно в cash-flow.
+
+### Комиссия (`fee`)
+
+Разрешена только для: `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `REDEMPTION`.
+
+Для `DEPOSIT`, `WITHDRAWAL`, `FEE`, `TAX` поле `fee` должно отсутствовать или быть `0`. Иначе `400` (`INVALID_OPERATION_FEE`).
+
+Отдельная комиссия брокера:
+
+```text
+type = FEE
+amount = сумма комиссии
+fee = null | 0
+```
+
+### Денежный остаток и маржа
+
+Маржинальная торговля в MVP **не поддерживается**. После каждой операции cash счёта не может стать отрицательным:
+
+* нельзя купить (с учётом комиссии) больше, чем есть денег;
+* нельзя вывести больше доступного cash;
+* нельзя списать `FEE`/`TAX`, если после этого cash &lt; 0.
+
+Нарушение → `409 Conflict` (`INSUFFICIENT_CASH`) с ID счёта, требуемой суммой, доступным остатком и датой операции.
+
+### Проверка временной линии (в т.ч. операции задним числом)
+
+Перед сохранением новой операции (в той же транзакции):
+
+1. Берётся полная история операций счёта.
+2. Добавляется создаваемая операция.
+3. Список сортируется детерминированно: `occurredAt`, затем `createdAt`, затем `id`.
+4. Временная линия воспроизводится с нуля; после каждого шага проверяются cash ≥ 0 и количество каждого инструмента ≥ 0.
+5. При нарушении операция отклоняется целиком; частичных записей нет.
+
+Если ломается уже существующая *последующая* операция — `409` (`PORTFOLIO_TIMELINE_VIOLATION`). Если сразу не хватает позиции — `INSUFFICIENT_POSITION`.
+
+Конкурентное создание операций по одному счёту сериализуется пессимистической блокировкой строки `broker_account` (`SELECT … FOR UPDATE`) на время транзакции создания.
 
 ### Формулы
 
@@ -113,6 +162,8 @@ docker compose up -d
 }
 ```
 
+Типичные коды: `400` — форма/противоречивые поля (`INCONSISTENT_OPERATION_AMOUNT`, `INVALID_OPERATION_FEE`, …); `409` — конфликт с состоянием/таймлайном (`INSUFFICIENT_CASH`, `INSUFFICIENT_POSITION`, `PORTFOLIO_TIMELINE_VIOLATION`, `MARKET_PRICE_EXISTS`, …).
+
 ## Пример полного сценария (curl)
 
 ```bash
@@ -131,10 +182,10 @@ curl -s -X POST http://localhost:8080/api/instruments ^
   -H "Content-Type: application/json" ^
   -d "{\"ticker\":\"TEST\",\"name\":\"Test Fund\",\"type\":\"FUND\",\"currency\":\"RUB\"}"
 
-# 4. Покупка 10 x 1000
+# 4. Покупка 10 x 1000 (amount можно не передавать — сервер вычислит 10000)
 curl -s -X POST http://localhost:8080/api/operations ^
   -H "Content-Type: application/json" ^
-  -d "{\"accountId\":\"ACCOUNT_ID\",\"instrumentId\":\"INSTRUMENT_ID\",\"occurredAt\":\"2024-01-10T12:00:00Z\",\"type\":\"BUY\",\"quantity\":10,\"unitPrice\":1000,\"amount\":10000,\"fee\":0,\"currency\":\"RUB\",\"externalId\":\"buy-1\"}"
+  -d "{\"accountId\":\"ACCOUNT_ID\",\"instrumentId\":\"INSTRUMENT_ID\",\"occurredAt\":\"2024-01-10T12:00:00Z\",\"type\":\"BUY\",\"quantity\":10,\"unitPrice\":1000,\"fee\":0,\"currency\":\"RUB\",\"externalId\":\"buy-1\"}"
 
 # 5. Цена 1100 на 2024-01-15
 curl -s -X POST http://localhost:8080/api/market-prices ^
@@ -157,7 +208,7 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 * Нет импорта Т-Инвестиций / СберИнвестиций и автокотировок.
 * Нет TWR/XIRR, FIFO и налогового учёта по НК РФ.
 * Нет web UI.
-* Вставка продажи «в прошлое» не пересчитывает согласованность будущих операций.
+* Нет маржинальной торговли и коротких позиций (cash ≥ 0, quantity ≥ 0 на всей временной линии).
 
 ## Следующий этап
 

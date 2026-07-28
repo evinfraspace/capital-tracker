@@ -16,8 +16,15 @@ public interface PortfolioOperationRepository extends JpaRepository<PortfolioOpe
 	@Query("""
 			select o from PortfolioOperation o
 			where o.accountId = :accountId
+			order by o.occurredAt asc, o.createdAt asc, o.id asc
+			""")
+	List<PortfolioOperation> findAllByAccountIdOrdered(@Param("accountId") UUID accountId);
+
+	@Query("""
+			select o from PortfolioOperation o
+			where o.accountId = :accountId
 			  and o.occurredAt <= :asOf
-			order by o.occurredAt asc, o.createdAt asc
+			order by o.occurredAt asc, o.createdAt asc, o.id asc
 			""")
 	List<PortfolioOperation> findAllByAccountUpTo(
 			@Param("accountId") UUID accountId,
