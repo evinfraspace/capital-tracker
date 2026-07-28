@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: capital-tracker-postgres
+    environment:
+      POSTGRES_DB: capital_tracker
+      POSTGRES_USER: capital
+      POSTGRES_PASSWORD: capital
+    ports:
+      - "5432:5432"
+    volumes:
+      - capital_tracker_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U capital -d capital_tracker"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  capital_tracker_pgdata:

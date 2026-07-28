@@ -1,0 +1,50 @@
+package com.evinfraspace.CapitalTracker.account;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.evinfraspace.CapitalTracker.account.dto.AccountResponse;
+import com.evinfraspace.CapitalTracker.account.dto.CreateAccountRequest;
+import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
+
+@Service
+public class BrokerAccountService {
+
+	private final BrokerAccountRepository repository;
+
+	public BrokerAccountService(BrokerAccountRepository repository) {
+		this.repository = repository;
+	}
+
+	@Transactional
+	public AccountResponse create(CreateAccountRequest request) {
+		BrokerAccount account = new BrokerAccount(
+				UUID.randomUUID(),
+				request.name().trim(),
+				request.broker(),
+				request.baseCurrency(),
+				Instant.now()
+		);
+		return AccountResponse.from(repository.save(account));
+	}
+
+	@Transactional(readOnly = true)
+	public List<AccountResponse> findAll() {
+		return repository.findAll().stream().map(AccountResponse::from).toList();
+	}
+
+	@Transactional(readOnly = true)
+	public AccountResponse getById(UUID id) {
+		return AccountResponse.from(requireAccount(id));
+	}
+
+	@Transactional(readOnly = true)
+	public BrokerAccount requireAccount(UUID id) {
+		return repository.findById(id)
+				.orElseThrow(() -> DomainExceptions.notFound("Broker account not found: " + id));
+	}
+}

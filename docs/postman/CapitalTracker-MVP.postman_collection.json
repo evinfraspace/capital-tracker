@@ -1,0 +1,110 @@
+{
+  "info": {
+    "name": "CapitalTracker MVP",
+    "description": "Sequential MVP scenario: account → deposit → instrument → buy → market price → portfolio value/change",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "accountId", "value": "" },
+    { "key": "instrumentId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Create account",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.collectionVariables.set('accountId', json.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Broker RUB\",\n  \"broker\": \"T_INVESTMENTS\",\n  \"baseCurrency\": \"RUB\"\n}"
+        },
+        "url": "{{baseUrl}}/api/accounts"
+      }
+    },
+    {
+      "name": "2. Deposit 100000",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"accountId\": \"{{accountId}}\",\n  \"occurredAt\": \"2024-01-10T10:00:00Z\",\n  \"type\": \"DEPOSIT\",\n  \"amount\": 100000,\n  \"fee\": 0,\n  \"currency\": \"RUB\",\n  \"externalId\": \"dep-1\"\n}"
+        },
+        "url": "{{baseUrl}}/api/operations"
+      }
+    },
+    {
+      "name": "3. Create TEST fund",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.collectionVariables.set('instrumentId', json.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"ticker\": \"TEST\",\n  \"name\": \"Test Fund\",\n  \"type\": \"FUND\",\n  \"currency\": \"RUB\"\n}"
+        },
+        "url": "{{baseUrl}}/api/instruments"
+      }
+    },
+    {
+      "name": "4. Buy 10 units at 1000",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"accountId\": \"{{accountId}}\",\n  \"instrumentId\": \"{{instrumentId}}\",\n  \"occurredAt\": \"2024-01-10T12:00:00Z\",\n  \"type\": \"BUY\",\n  \"quantity\": 10,\n  \"unitPrice\": 1000,\n  \"amount\": 10000,\n  \"fee\": 0,\n  \"currency\": \"RUB\",\n  \"externalId\": \"buy-1\"\n}"
+        },
+        "url": "{{baseUrl}}/api/operations"
+      }
+    },
+    {
+      "name": "5. Market price 1100",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"instrumentId\": \"{{instrumentId}}\",\n  \"priceDate\": \"2024-01-15\",\n  \"price\": 1100,\n  \"currency\": \"RUB\",\n  \"source\": \"MANUAL\"\n}"
+        },
+        "url": "{{baseUrl}}/api/market-prices"
+      }
+    },
+    {
+      "name": "6. Portfolio value",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/portfolio/value?accountId={{accountId}}&date=2024-01-15"
+      }
+    },
+    {
+      "name": "7. Portfolio change",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/portfolio/change?accountId={{accountId}}&from=2024-01-01&to=2024-01-15"
+      }
+    }
+  ]
+}
