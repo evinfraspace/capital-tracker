@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Рыночные цены</title>
+</head>
+<body>
+<section>
+	<h1>Рыночные цены</h1>
+	<div th:replace="~{fragments :: messages}"></div>
+
+	<section class="panel">
+		<h2>Добавить цену</h2>
+		<form method="post" th:action="@{/market-prices}" th:object="${form}" class="form-grid">
+			<div class="alert alert-error" th:if="${#fields.hasErrors('*')}">
+				<ul>
+					<li th:each="err : ${#fields.allErrors()}" th:text="${err}"></li>
+				</ul>
+			</div>
+			<label>
+				Инструмент
+				<select th:field="*{instrumentId}" required>
+					<option value="">— выберите —</option>
+					<option th:each="i : ${instruments}" th:value="${i.id()}"
+							th:text="${i.ticker() + ' — ' + i.name() + ' (' + i.currency() + ')'}"></option>
+				</select>
+				<span class="field-error" th:if="${#fields.hasErrors('instrumentId')}" th:errors="*{instrumentId}"></span>
+			</label>
+			<label>
+				Дата
+				<input type="date" th:field="*{priceDate}" required/>
+			</label>
+			<label>
+				Цена
+				<input type="number" th:field="*{price}" step="any" min="0" required/>
+				<span class="field-error" th:if="${#fields.hasErrors('price')}" th:errors="*{price}"></span>
+			</label>
+			<label>
+				Валюта
+				<select th:field="*{currency}">
+					<option th:each="c : ${currencies}" th:value="${c}" th:text="${c}"></option>
+				</select>
+			</label>
+			<label>
+				Источник
+				<input type="text" th:field="*{source}" maxlength="64" required/>
+			</label>
+			<button type="submit">Сохранить</button>
+		</form>
+	</section>
+
+	<section class="panel">
+		<h2>Сохранённые цены</h2>
+		<table>
+			<thead>
+			<tr>
+				<th>Дата</th>
+				<th>Инструмент</th>
+				<th>Цена</th>
+				<th>Валюта</th>
+				<th>Источник</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${prices.isEmpty()}">
+				<td colspan="5">Цен нет</td>
+			</tr>
+			<tr th:each="p : ${prices}">
+				<td th:text="${p.priceDate()}"></td>
+				<td class="mono" th:text="${p.instrumentId()}"></td>
+				<td th:text="${p.price()}"></td>
+				<td th:text="${p.currency()}"></td>
+				<td th:text="${p.source()}"></td>
+			</tr>
+			</tbody>
+		</table>
+	</section>
+</section>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>Конфликт данных</title>
+</head>
+<body>
+<section class="panel">
+	<h1>409 — Конфликт</h1>
+	<p th:if="${errorCode}" th:text="|Код: ${errorCode}|"></p>
+	<p th:text="${message != null ? message : 'Операция конфликтует с текущим состоянием данных.'}"></p>
+	<p class="muted" th:if="${path != null}" th:text="|Путь: ${path}|"></p>
+	<p><a th:href="@{/}">На главную</a></p>
+</section>
+</body>
+</html>

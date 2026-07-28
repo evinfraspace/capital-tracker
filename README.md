@@ -1,6 +1,6 @@
 # CapitalTracker
 
-Backend MVP для учёта инвестиционного портфеля: операции брокерского счёта, рыночные цены и расчёт стоимости/изменения капитала.
+Backend MVP и локальный web-интерфейс для учёта инвестиционного портфеля: операции брокерского счёта, рыночные цены и расчёт стоимости/изменения капитала.
 
 ## Стек
 
@@ -9,9 +9,11 @@ Backend MVP для учёта инвестиционного портфеля: �
 * Maven
 * Spring Web (WebMVC)
 * Spring Data JPA
+* Thymeleaf
 * Jakarta Bean Validation
 * PostgreSQL 16
 * Flyway
+* Chart.js 4.4.9 (CDN)
 * JUnit 5
 * Testcontainers
 * Docker Compose
@@ -21,13 +23,14 @@ Backend MVP для учёта инвестиционного портфеля: �
 Модульный монолит с группировкой по функциональности:
 
 ```text
-account / instrument / operation / marketprice / portfolio / common
+account / instrument / operation / marketprice / portfolio / common / web
 ```
 
-* REST-контроллеры не содержат финансовых расчётов.
+* REST-контроллеры не содержат финансовых расчётов и продолжают отдавать JSON.
+* HTML обслуживают отдельные `@Controller` (пакет `web`); они вызывают application services напрямую, без HTTP к собственному API.
 * API отдаёт DTO, не JPA-сущности.
 * Транзакции — в сервисах.
-* Ошибки — единый `@RestControllerAdvice`.
+* Ошибки REST — `@RestControllerAdvice` (JSON). Ошибки HTML — страницы и сообщения форм.
 * Схема БД — только Flyway (`ddl-auto=validate`).
 
 План реализации: [docs/implementation-plan.md](docs/implementation-plan.md).
@@ -124,6 +127,55 @@ docker compose up -d
 
 Приложение слушает `http://localhost:8080`.
 
+Откройте в браузере: [http://localhost:8080/](http://localhost:8080/).
+
+## Web-интерфейс
+
+| Путь | Описание |
+|------|----------|
+| `/` | Dashboard: выбор счёта, период, показатели, график, позиции, последние операции |
+| `/accounts` | Список и создание брокерских счетов |
+| `/instruments` | Список и создание инструментов |
+| `/operations` | Список и создание операций |
+| `/market-prices` | Список и создание рыночных цен |
+
+HTML-страницы ошибок: `404`, `409`, `500` (без stack trace).
+
+### Первый сценарий через UI
+
+1. Откройте `/accounts` и создайте счёт (например, `Broker RUB`, брокер `T_INVESTMENTS`, валюта `RUB`).
+2. На `/instruments` создайте инструмент (`TEST`, тип `FUND`, валюта `RUB`).
+3. На `/operations` добавьте `DEPOSIT` на 100000, затем `BUY` 10 × 1000 по этому инструменту.
+4. На `/market-prices` сохраните цену `1100` на нужную дату.
+5. На `/` выберите счёт и даты периода, нажмите «Рассчитать».
+
+Ожидаемый результат на конец периода с ценой 1100: стоимость ≈ `101000.00 RUB`, инвестиционный результат ≈ `1000.00 RUB`.
+
+### Как читать график
+
+На dashboard две линии:
+
+1. **Стоимость портфеля** — `totalValue` на каждую точку.
+2. **Накопленные чистые вложения** — накопленный `netExternalCashFlow` (`deposits − withdrawals`) от начала выбранного периода до точки.
+
+Разница между линиями связана с инвестиционным результатом (рост/падение рынка, дивиденды, комиссии и т.д.). Данные для графика рассчитываются на сервере (`PortfolioService.history`) и только отображаются в браузере (Chart.js). Browser не выполняет финансовых вычислений.
+
+Интервал точек на dashboard выбирается автоматически: `DAY` при периоде ≤ 90 дней, иначе `MONTH`.
+
+### Ограничения истории портфеля
+
+API:
+
+```http
+GET /api/portfolio/history?accountId=...&from=YYYY-MM-DD&to=YYYY-MM-DD&interval=DAY|MONTH
+```
+
+* `DAY` — не более **366** точек (включительный диапазон дат).
+* `MONTH` — не более **120** месяцев; точки: дата `from`, концы месяцев внутри диапазона, дата `to`.
+* Слишком большой диапазон → `400` (`HISTORY_RANGE_TOO_LARGE`).
+* `to < from` → `400` (`INVALID_PERIOD`).
+* Для дат с открытыми позициями нужны рыночные цены (как у `/api/portfolio/value`).
+
 ## Запуск тестов
 
 ```bash
@@ -149,6 +201,7 @@ docker compose up -d
 | GET | `/api/market-prices` | Список/фильтр |
 | GET | `/api/portfolio/value` | Стоимость на дату |
 | GET | `/api/portfolio/change` | Изменение между датами |
+| GET | `/api/portfolio/history` | История стоимости (`interval=DAY\|MONTH`) |
 
 Ошибки:
 
@@ -197,6 +250,9 @@ curl -s "http://localhost:8080/api/portfolio/value?accountId=ACCOUNT_ID&date=202
 
 # 7. Изменение: deposits 100000, investmentResult 1000
 curl -s "http://localhost:8080/api/portfolio/change?accountId=ACCOUNT_ID&from=2024-01-01&to=2024-01-15"
+
+# 8. История (дневные точки)
+curl -s "http://localhost:8080/api/portfolio/history?accountId=ACCOUNT_ID&from=2024-01-10&to=2024-01-15&interval=DAY"
 ```
 
 Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](docs/postman/CapitalTracker-MVP.postman_collection.json).
@@ -207,8 +263,8 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 * Нет пользователей/авторизации.
 * Нет импорта Т-Инвестиций / СберИнвестиций и автокотировок.
 * Нет TWR/XIRR, FIFO и налогового учёта по НК РФ.
-* Нет web UI.
 * Нет маржинальной торговли и коротких позиций (cash ≥ 0, quantity ≥ 0 на всей временной линии).
+* Web UI — локальный MVP без сложного дизайна; редактирование/удаление записей не реализовано.
 
 ## Следующий этап
 

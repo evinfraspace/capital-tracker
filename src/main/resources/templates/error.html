@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>Ошибка</title>
+</head>
+<body>
+<section class="panel">
+	<h1 th:text="${status != null ? status + ' — ошибка' : 'Ошибка'}">Ошибка</h1>
+	<p th:text="${message != null ? message : (error != null ? error : 'Запрос не выполнен.')}"></p>
+	<p class="muted" th:if="${path != null}" th:text="|Путь: ${path}|"></p>
+	<p><a th:href="@{/}">На главную</a></p>
+</section>
+</body>
+</html>

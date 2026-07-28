@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<div th:fragment="messages">
+	<div class="alert alert-success" th:if="${successMessage}" th:text="${successMessage}"></div>
+	<div class="alert alert-error" th:if="${errorMessage}">
+		<span th:if="${errorCode}" th:text="|[${errorCode}] |"></span>
+		<span th:text="${errorMessage}"></span>
+	</div>
+</div>
+
+<span th:fragment="money(amount, currency)"
+	  th:text="${amount == null ? '—' : (#numbers.formatDecimal(amount, 1, 2) + ' ' + currency)}">0.00 RUB</span>
+</body>
+</html>

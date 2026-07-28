@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>Ошибка сервера</title>
+</head>
+<body>
+<section class="panel">
+	<h1>500 — Внутренняя ошибка</h1>
+	<p th:text="${message != null ? message : 'Произошла внутренняя ошибка сервера. Подробности записаны в журнал.'}"></p>
+	<p class="muted" th:if="${path != null}" th:text="|Путь: ${path}|"></p>
+	<p><a th:href="@{/}">На главную</a></p>
+</section>
+</body>
+</html>

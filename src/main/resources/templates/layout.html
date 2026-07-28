@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:fragment="layout(title, content)">
+<head>
+	<meta charset="UTF-8"/>
+	<meta name="viewport" content="width=device-width, initial-scale=1"/>
+	<title th:replace="${title}">CapitalTracker</title>
+	<link rel="stylesheet" th:href="@{/css/app.css}"/>
+</head>
+<body>
+<header class="topbar">
+	<a class="brand" th:href="@{/}">CapitalTracker</a>
+	<nav>
+		<a th:href="@{/}">Dashboard</a>
+		<a th:href="@{/accounts}">Счета</a>
+		<a th:href="@{/instruments}">Инструменты</a>
+		<a th:href="@{/operations}">Операции</a>
+		<a th:href="@{/market-prices}">Цены</a>
+	</nav>
+</header>
+<main class="container">
+	<div th:replace="${content}">Content</div>
+</main>
+</body>
+</html>

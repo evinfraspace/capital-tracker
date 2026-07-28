@@ -48,8 +48,8 @@ public interface PortfolioOperationRepository extends JpaRepository<PortfolioOpe
 			select o from PortfolioOperation o
 			where (:accountId is null or o.accountId = :accountId)
 			  and (:type is null or o.type = :type)
-			  and (:fromInclusive is null or o.occurredAt >= :fromInclusive)
-			  and (:toInclusive is null or o.occurredAt <= :toInclusive)
+			  and (cast(:fromInclusive as timestamp) is null or o.occurredAt >= :fromInclusive)
+			  and (cast(:toInclusive as timestamp) is null or o.occurredAt <= :toInclusive)
 			order by o.occurredAt desc, o.createdAt desc
 			""")
 	List<PortfolioOperation> search(

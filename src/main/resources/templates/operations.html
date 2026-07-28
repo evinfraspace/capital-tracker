@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Операции</title>
+</head>
+<body>
+<section>
+	<h1>Операции</h1>
+	<div th:replace="~{fragments :: messages}"></div>
+
+	<section class="panel">
+		<h2>Создать операцию</h2>
+		<p id="op-hint" class="hint">Выберите тип операции — подсказка по обязательным полям обновится.</p>
+		<form method="post" th:action="@{/operations}" th:object="${form}" class="form-grid" id="operation-form">
+			<div class="alert alert-error" th:if="${#fields.hasErrors('*')}">
+				<ul>
+					<li th:each="err : ${#fields.allErrors()}" th:text="${err}"></li>
+				</ul>
+			</div>
+			<label>
+				Счёт
+				<select th:field="*{accountId}" required>
+					<option value="">— выберите —</option>
+					<option th:each="a : ${accounts}" th:value="${a.id()}"
+							th:text="${a.name() + ' (' + a.baseCurrency() + ')'}"></option>
+				</select>
+				<span class="field-error" th:if="${#fields.hasErrors('accountId')}" th:errors="*{accountId}"></span>
+			</label>
+			<label>
+				Тип
+				<select th:field="*{type}" id="op-type">
+					<option th:each="t : ${types}" th:value="${t}" th:text="${t}"></option>
+				</select>
+			</label>
+			<label>
+				Дата и время (UTC)
+				<input type="datetime-local" th:field="*{occurredAt}" required step="1"/>
+			</label>
+			<label>
+				Валюта
+				<select th:field="*{currency}">
+					<option th:each="c : ${currencies}" th:value="${c}" th:text="${c}"></option>
+				</select>
+			</label>
+			<label data-field="instrument">
+				Инструмент
+				<select th:field="*{instrumentId}">
+					<option value="">— нет —</option>
+					<option th:each="i : ${instruments}" th:value="${i.id()}"
+							th:text="${i.ticker() + ' — ' + i.name()}"></option>
+				</select>
+			</label>
+			<label data-field="quantity">
+				Количество
+				<input type="number" th:field="*{quantity}" step="any" min="0"/>
+			</label>
+			<label data-field="unitPrice">
+				Цена
+				<input type="number" th:field="*{unitPrice}" step="any" min="0"/>
+			</label>
+			<label data-field="amount">
+				Сумма
+				<input type="number" th:field="*{amount}" step="0.01" min="0"/>
+			</label>
+			<label data-field="fee">
+				Комиссия
+				<input type="number" th:field="*{fee}" step="0.01" min="0"/>
+			</label>
+			<label>
+				External ID
+				<input type="text" th:field="*{externalId}" maxlength="128"/>
+			</label>
+			<label>
+				Источник
+				<select th:field="*{source}">
+					<option value="">—</option>
+					<option th:each="s : ${sources}" th:value="${s}" th:text="${s}"></option>
+				</select>
+			</label>
+			<button type="submit">Сохранить</button>
+		</form>
+	</section>
+
+	<section class="panel">
+		<h2>Список операций</h2>
+		<table>
+			<thead>
+			<tr>
+				<th>Дата</th>
+				<th>Тип</th>
+				<th>Счёт</th>
+				<th>Сумма</th>
+				<th>Fee</th>
+				<th>Qty</th>
+				<th>Цена</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${operations.isEmpty()}">
+				<td colspan="7">Операций нет</td>
+			</tr>
+			<tr th:each="op : ${operations}">
+				<td th:text="${op.occurredAt()}"></td>
+				<td th:text="${op.type()}"></td>
+				<td class="mono" th:text="${op.accountId()}"></td>
+				<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
+				<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
+				<td th:text="${op.quantity() != null ? op.quantity() : '—'}"></td>
+				<td th:text="${op.unitPrice() != null ? op.unitPrice() : '—'}"></td>
+			</tr>
+			</tbody>
+		</table>
+	</section>
+	<script th:src="@{/js/operations.js}"></script>
+</section>
+</body>
+</html>

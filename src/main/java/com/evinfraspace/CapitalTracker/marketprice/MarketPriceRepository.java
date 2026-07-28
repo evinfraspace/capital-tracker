@@ -25,8 +25,8 @@ public interface MarketPriceRepository extends JpaRepository<MarketPrice, UUID> 
 	@Query("""
 			select p from MarketPrice p
 			where (:instrumentId is null or p.instrumentId = :instrumentId)
-			  and (:fromDate is null or p.priceDate >= :fromDate)
-			  and (:toDate is null or p.priceDate <= :toDate)
+			  and (cast(:fromDate as date) is null or p.priceDate >= :fromDate)
+			  and (cast(:toDate as date) is null or p.priceDate <= :toDate)
 			order by p.priceDate desc, p.instrumentId asc
 			""")
 	List<MarketPrice> search(

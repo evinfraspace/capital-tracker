@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Dashboard</title>
+</head>
+<body>
+<section>
+	<h1>CapitalTracker</h1>
+	<p class="muted">Стоимость портфеля и изменение капитала за период</p>
+
+	<div th:replace="~{fragments :: messages}"></div>
+
+	<form class="panel filters" method="get" th:action="@{/}">
+		<label>
+			Счёт
+			<select name="accountId" required>
+				<option value="">— выберите —</option>
+				<option th:each="a : ${accounts}"
+						th:value="${a.id()}"
+						th:text="${a.name() + ' (' + a.baseCurrency() + ')'}"
+						th:selected="${accountId != null and accountId == a.id()}"></option>
+			</select>
+		</label>
+		<label>
+			С
+			<input type="date" name="from" th:value="${from}" required/>
+		</label>
+		<label>
+			По
+			<input type="date" name="to" th:value="${to}" required/>
+		</label>
+		<button type="submit">Рассчитать</button>
+	</form>
+
+	<div th:if="${accounts == null or accounts.isEmpty()}" class="alert alert-info">
+		Счетов пока нет. Создайте счёт на странице <a th:href="@{/accounts}">Счета</a>.
+	</div>
+
+	<th:block th:if="${calculated}">
+		<div class="metrics" th:if="${change != null}">
+			<div class="metric">
+				<span class="metric-label">Стоимость на начало</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.startValue()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Стоимость на конец</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.endValue()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Пополнения</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.deposits()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Выводы</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.withdrawals()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Чистый внешний поток</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.netExternalCashFlow()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Инвестиционный результат</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.investmentResult()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Дивиденды</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.dividends()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Купоны</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.coupons()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Комиссии</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.fees()}, ${currency})}"></span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Налоги</span>
+				<span class="metric-value" th:replace="~{fragments :: money(${change.taxes()}, ${currency})}"></span>
+			</div>
+		</div>
+
+		<section class="panel" th:if="${change != null}">
+			<h2>График стоимости</h2>
+			<p class="muted" th:if="${historyInterval != null}"
+			   th:text="|Интервал точек: ${historyInterval}|"></p>
+			<canvas id="portfolioChart" height="120" aria-label="Portfolio chart"></canvas>
+			<p id="chartEmpty" class="muted" hidden>Нет данных для графика.</p>
+		</section>
+
+		<section class="panel" th:if="${change != null}">
+			<h2>Изменение стоимости</h2>
+			<table>
+				<tbody>
+				<tr><th>Начало периода</th><td th:replace="~{fragments :: money(${change.startValue()}, ${currency})}"></td></tr>
+				<tr><th>Конец периода</th><td th:replace="~{fragments :: money(${change.endValue()}, ${currency})}"></td></tr>
+				<tr><th>Пополнения</th><td th:replace="~{fragments :: money(${change.deposits()}, ${currency})}"></td></tr>
+				<tr><th>Выводы</th><td th:replace="~{fragments :: money(${change.withdrawals()}, ${currency})}"></td></tr>
+				<tr><th>Чистый внешний поток</th><td th:replace="~{fragments :: money(${change.netExternalCashFlow()}, ${currency})}"></td></tr>
+				<tr><th>Инвестиционный результат</th><td th:replace="~{fragments :: money(${change.investmentResult()}, ${currency})}"></td></tr>
+				<tr><th>Дивиденды</th><td th:replace="~{fragments :: money(${change.dividends()}, ${currency})}"></td></tr>
+				<tr><th>Купоны</th><td th:replace="~{fragments :: money(${change.coupons()}, ${currency})}"></td></tr>
+				<tr><th>Комиссии</th><td th:replace="~{fragments :: money(${change.fees()}, ${currency})}"></td></tr>
+				<tr><th>Налоги</th><td th:replace="~{fragments :: money(${change.taxes()}, ${currency})}"></td></tr>
+				<tr><th>Остаточный рыночный/торговый результат</th>
+					<td th:replace="~{fragments :: money(${change.residualMarketAndTradingResult()}, ${currency})}"></td></tr>
+				</tbody>
+			</table>
+		</section>
+
+		<section class="panel" th:if="${endValue != null}">
+			<h2>Позиции на конечную дату</h2>
+			<p class="muted">
+				Cash:
+				<span th:replace="~{fragments :: money(${endValue.cashBalance()}, ${currency})}"></span>
+				· Рыночная стоимость позиций:
+				<span th:replace="~{fragments :: money(${endValue.positionsMarketValue()}, ${currency})}"></span>
+			</p>
+			<table>
+				<thead>
+				<tr>
+					<th>Тикер</th>
+					<th>Количество</th>
+					<th>Цена</th>
+					<th>Дата цены</th>
+					<th>Стоимость</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:if="${endValue.positions().isEmpty()}">
+					<td colspan="5">Нет открытых позиций</td>
+				</tr>
+				<tr th:each="p : ${endValue.positions()}">
+					<td th:text="${p.ticker()}"></td>
+					<td th:text="${p.quantity()}"></td>
+					<td th:replace="~{fragments :: money(${p.marketPrice()}, ${currency})}"></td>
+					<td th:text="${p.marketPriceDate()}"></td>
+					<td th:replace="~{fragments :: money(${p.marketValue()}, ${currency})}"></td>
+				</tr>
+				</tbody>
+			</table>
+		</section>
+
+		<section class="panel" th:if="${recentOperations != null}">
+			<h2>Последние операции</h2>
+			<table>
+				<thead>
+				<tr>
+					<th>Дата</th>
+					<th>Тип</th>
+					<th>Сумма</th>
+					<th>Комиссия</th>
+					<th>Инструмент</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:if="${recentOperations.isEmpty()}">
+					<td colspan="5">Операций нет</td>
+				</tr>
+				<tr th:each="op : ${recentOperations}">
+					<td th:text="${op.occurredAt()}"></td>
+					<td th:text="${op.type()}"></td>
+					<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
+					<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
+					<td th:text="${op.instrumentId() != null ? op.instrumentId() : '—'}"></td>
+				</tr>
+				</tbody>
+			</table>
+		</section>
+	</th:block>
+
+	<script th:inline="javascript">
+		window.PORTFOLIO_HISTORY = /*[(${chartJson})]*/ null;
+	</script>
+	<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+	<script th:src="@{/js/dashboard.js}"></script>
+</section>
+</body>
+</html>

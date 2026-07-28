@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Счета</title>
+</head>
+<body>
+<section>
+	<h1>Брокерские счета</h1>
+	<div th:replace="~{fragments :: messages}"></div>
+
+	<section class="panel">
+		<h2>Создать счёт</h2>
+		<form method="post" th:action="@{/accounts}" th:object="${form}" class="form-grid">
+			<div class="alert alert-error" th:if="${#fields.hasErrors('*')}">
+				<ul>
+					<li th:each="err : ${#fields.allErrors()}" th:text="${err}"></li>
+				</ul>
+			</div>
+			<label>
+				Название
+				<input type="text" th:field="*{name}" maxlength="255" required/>
+				<span class="field-error" th:if="${#fields.hasErrors('name')}" th:errors="*{name}"></span>
+			</label>
+			<label>
+				Брокер
+				<select th:field="*{broker}">
+					<option th:each="b : ${brokers}" th:value="${b}" th:text="${b}"></option>
+				</select>
+				<span class="field-error" th:if="${#fields.hasErrors('broker')}" th:errors="*{broker}"></span>
+			</label>
+			<label>
+				Валюта
+				<select th:field="*{baseCurrency}">
+					<option th:each="c : ${currencies}" th:value="${c}" th:text="${c}"></option>
+				</select>
+				<span class="field-error" th:if="${#fields.hasErrors('baseCurrency')}" th:errors="*{baseCurrency}"></span>
+			</label>
+			<button type="submit">Сохранить</button>
+		</form>
+	</section>
+
+	<section class="panel">
+		<h2>Существующие счета</h2>
+		<table>
+			<thead>
+			<tr>
+				<th>Название</th>
+				<th>Брокер</th>
+				<th>Валюта</th>
+				<th>Создан</th>
+				<th>ID</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${accounts.isEmpty()}">
+				<td colspan="5">Счетов нет</td>
+			</tr>
+			<tr th:each="a : ${accounts}">
+				<td th:text="${a.name()}"></td>
+				<td th:text="${a.broker()}"></td>
+				<td th:text="${a.baseCurrency()}"></td>
+				<td th:text="${a.createdAt()}"></td>
+				<td class="mono" th:text="${a.id()}"></td>
+			</tr>
+			</tbody>
+		</table>
+	</section>
+</section>
+</body>
+</html>

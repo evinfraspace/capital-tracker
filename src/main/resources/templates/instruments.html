@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Инструменты</title>
+</head>
+<body>
+<section>
+	<h1>Инструменты</h1>
+	<div th:replace="~{fragments :: messages}"></div>
+
+	<section class="panel">
+		<h2>Создать инструмент</h2>
+		<form method="post" th:action="@{/instruments}" th:object="${form}" class="form-grid">
+			<div class="alert alert-error" th:if="${#fields.hasErrors('*')}">
+				<ul>
+					<li th:each="err : ${#fields.allErrors()}" th:text="${err}"></li>
+				</ul>
+			</div>
+			<label>
+				Тикер
+				<input type="text" th:field="*{ticker}" maxlength="64" required/>
+				<span class="field-error" th:if="${#fields.hasErrors('ticker')}" th:errors="*{ticker}"></span>
+			</label>
+			<label>
+				Название
+				<input type="text" th:field="*{name}" maxlength="255" required/>
+				<span class="field-error" th:if="${#fields.hasErrors('name')}" th:errors="*{name}"></span>
+			</label>
+			<label>
+				Тип
+				<select th:field="*{type}">
+					<option th:each="t : ${types}" th:value="${t}" th:text="${t}"></option>
+				</select>
+			</label>
+			<label>
+				Валюта
+				<select th:field="*{currency}">
+					<option th:each="c : ${currencies}" th:value="${c}" th:text="${c}"></option>
+				</select>
+			</label>
+			<label>
+				External ID
+				<input type="text" th:field="*{externalId}" maxlength="128"/>
+			</label>
+			<button type="submit">Сохранить</button>
+		</form>
+	</section>
+
+	<section class="panel">
+		<h2>Список инструментов</h2>
+		<table>
+			<thead>
+			<tr>
+				<th>Тикер</th>
+				<th>Название</th>
+				<th>Тип</th>
+				<th>Валюта</th>
+				<th>ID</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${instruments.isEmpty()}">
+				<td colspan="5">Инструментов нет</td>
+			</tr>
+			<tr th:each="i : ${instruments}">
+				<td th:text="${i.ticker()}"></td>
+				<td th:text="${i.name()}"></td>
+				<td th:text="${i.type()}"></td>
+				<td th:text="${i.currency()}"></td>
+				<td class="mono" th:text="${i.id()}"></td>
+			</tr>
+			</tbody>
+		</table>
+	</section>
+</section>
+</body>
+</html>
