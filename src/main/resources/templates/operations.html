@@ -33,7 +33,7 @@
 				</select>
 			</label>
 			<label>
-				Дата и время (UTC)
+				Дата и время (<span th:text="${timeZoneId}">Europe/Helsinki</span>)
 				<input type="datetime-local" th:field="*{occurredAt}" required step="1"/>
 			</label>
 			<label>
@@ -61,12 +61,13 @@
 			<label data-field="amount">
 				Сумма
 				<input type="number" th:field="*{amount}" step="0.01" min="0"/>
+				<small id="amount-hint" class="muted" hidden></small>
 			</label>
 			<label data-field="fee">
 				Комиссия
 				<input type="number" th:field="*{fee}" step="0.01" min="0"/>
 			</label>
-			<label>
+			<label data-field="externalId">
 				External ID
 				<input type="text" th:field="*{externalId}" maxlength="128"/>
 			</label>
@@ -89,24 +90,32 @@
 				<th>Дата</th>
 				<th>Тип</th>
 				<th>Счёт</th>
-				<th>Сумма</th>
-				<th>Fee</th>
-				<th>Qty</th>
+				<th>Брокер</th>
+				<th>Тикер</th>
+				<th>Инструмент</th>
+				<th>Количество</th>
 				<th>Цена</th>
+				<th>Сумма</th>
+				<th>Комиссия</th>
+				<th>Валюта</th>
 			</tr>
 			</thead>
 			<tbody>
 			<tr th:if="${operations.isEmpty()}">
-				<td colspan="7">Операций нет</td>
+				<td colspan="11">Операций нет</td>
 			</tr>
 			<tr th:each="op : ${operations}">
-				<td th:text="${op.occurredAt()}"></td>
+				<td th:text="${op.occurredAtLocal()}"></td>
 				<td th:text="${op.type()}"></td>
-				<td class="mono" th:text="${op.accountId()}"></td>
-				<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
-				<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
+				<td th:text="${op.accountName()}"></td>
+				<td th:text="${op.broker() != null ? op.broker() : '—'}"></td>
+				<td th:text="${op.instrumentTicker() != null ? op.instrumentTicker() : '—'}"></td>
+				<td th:text="${op.instrumentName() != null ? op.instrumentName() : '—'}"></td>
 				<td th:text="${op.quantity() != null ? op.quantity() : '—'}"></td>
 				<td th:text="${op.unitPrice() != null ? op.unitPrice() : '—'}"></td>
+				<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
+				<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
+				<td th:text="${op.currency()}"></td>
 			</tr>
 			</tbody>
 		</table>

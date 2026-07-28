@@ -1,7 +1,5 @@
 package com.evinfraspace.CapitalTracker.web;
 
-import java.time.LocalDateTime;
-
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
@@ -28,15 +26,21 @@ public class OperationPageController {
 	private final PortfolioOperationService operationService;
 	private final BrokerAccountService accountService;
 	private final InstrumentService instrumentService;
+	private final PortfolioUiMapper uiMapper;
+	private final AppDateTimeSupport dateTimeSupport;
 
 	public OperationPageController(
 			PortfolioOperationService operationService,
 			BrokerAccountService accountService,
-			InstrumentService instrumentService
+			InstrumentService instrumentService,
+			PortfolioUiMapper uiMapper,
+			AppDateTimeSupport dateTimeSupport
 	) {
 		this.operationService = operationService;
 		this.accountService = accountService;
 		this.instrumentService = instrumentService;
+		this.uiMapper = uiMapper;
+		this.dateTimeSupport = dateTimeSupport;
 	}
 
 	@GetMapping
@@ -47,7 +51,7 @@ public class OperationPageController {
 			form.setType(OperationType.DEPOSIT);
 			form.setCurrency(CurrencyCode.RUB);
 			form.setSource(OperationSource.MANUAL);
-			form.setOccurredAt(LocalDateTime.now().withNano(0));
+			form.setOccurredAt(dateTimeSupport.nowLocal());
 			model.addAttribute("form", form);
 		}
 		return "operations";
@@ -65,7 +69,7 @@ public class OperationPageController {
 			return "operations";
 		}
 		try {
-			operationService.create(form.toRequest());
+			operationService.create(form.toRequest(dateTimeSupport));
 			redirectAttributes.addFlashAttribute("successMessage", "Операция успешно создана");
 			return "redirect:/operations";
 		}
@@ -78,11 +82,12 @@ public class OperationPageController {
 	}
 
 	private void prepare(Model model) {
-		model.addAttribute("operations", operationService.search(null, null, null, null));
+		model.addAttribute("operations", uiMapper.toOperationViews(operationService.search(null, null, null, null)));
 		model.addAttribute("accounts", accountService.findAll());
 		model.addAttribute("instruments", instrumentService.findAll());
 		model.addAttribute("types", OperationType.values());
 		model.addAttribute("currencies", CurrencyCode.values());
 		model.addAttribute("sources", OperationSource.values());
+		model.addAttribute("timeZoneId", dateTimeSupport.zoneDisplayName());
 	}
 }

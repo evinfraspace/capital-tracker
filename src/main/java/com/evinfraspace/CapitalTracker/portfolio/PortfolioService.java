@@ -1,9 +1,11 @@
 package com.evinfraspace.CapitalTracker.portfolio;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -11,12 +13,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.evinfraspace.CapitalTracker.account.BrokerAccount;
 import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
+import com.evinfraspace.CapitalTracker.common.MoneyMath;
 import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
+import com.evinfraspace.CapitalTracker.instrument.Instrument;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperationRepository;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioChangeResponse;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioHistoryPoint;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioHistoryResponse;
+import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioPeriodEvaluation;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioValueResponse;
 
 @Service
@@ -26,23 +31,26 @@ public class PortfolioService {
 	private final PortfolioOperationRepository operationRepository;
 	private final PortfolioValueCalculator valueCalculator;
 	private final PortfolioChangeCalculator changeCalculator;
+	private final EvaluationClock evaluationClock;
 
 	public PortfolioService(
 			BrokerAccountService accountService,
 			PortfolioOperationRepository operationRepository,
 			PortfolioValueCalculator valueCalculator,
-			PortfolioChangeCalculator changeCalculator
+			PortfolioChangeCalculator changeCalculator,
+			EvaluationClock evaluationClock
 	) {
 		this.accountService = accountService;
 		this.operationRepository = operationRepository;
 		this.valueCalculator = valueCalculator;
 		this.changeCalculator = changeCalculator;
+		this.evaluationClock = evaluationClock;
 	}
 
 	@Transactional(readOnly = true)
 	public PortfolioValueResponse value(UUID accountId, LocalDate date) {
 		BrokerAccount account = accountService.requireAccount(accountId);
-		Instant asOf = EvaluationClock.endOfDayUtc(date);
+		Instant asOf = evaluationClock.endOfDay(date);
 		List<PortfolioOperation> operations = operationRepository.findAllByAccountUpTo(accountId, asOf);
 		return valueCalculator.calculate(accountId, account.getBaseCurrency(), date, operations, asOf);
 	}
@@ -55,21 +63,40 @@ public class PortfolioService {
 					"Parameter 'to' must be on or after 'from'"
 			);
 		}
-		PortfolioValueResponse start = value(accountId, from);
-		PortfolioValueResponse end = value(accountId, to);
-		Instant fromExclusive = EvaluationClock.endOfDayUtc(from);
-		Instant toInclusive = EvaluationClock.endOfDayUtc(to);
-		List<PortfolioOperation> periodOperations = operationRepository.findAllByAccountInPeriod(
+		BrokerAccount account = accountService.requireAccount(accountId);
+		Instant toInclusive = evaluationClock.endOfDay(to);
+		List<PortfolioOperation> allOperations = operationRepository.findAllByAccountUpTo(accountId, toInclusive);
+
+		List<UUID> instrumentIds = PortfolioValueCalculator.instrumentIdsFrom(allOperations);
+		Map<UUID, Instrument> instruments = valueCalculator.loadInstruments(instrumentIds);
+		MarketPriceLookup prices = valueCalculator.loadPrices(instrumentIds, to);
+
+		Instant fromInclusive = evaluationClock.endOfDay(from);
+		PortfolioValueResponse start = valueCalculator.calculate(
 				accountId,
-				fromExclusive,
-				toInclusive
+				account.getBaseCurrency(),
+				from,
+				allOperations,
+				fromInclusive,
+				instruments,
+				prices
 		);
+		PortfolioValueResponse end = valueCalculator.calculate(
+				accountId,
+				account.getBaseCurrency(),
+				to,
+				allOperations,
+				toInclusive,
+				instruments,
+				prices
+		);
+		List<PortfolioOperation> periodOperations = filterPeriod(allOperations, fromInclusive, toInclusive);
 		return changeCalculator.calculate(start, end, periodOperations);
 	}
 
 	/**
-	 * Builds a time series of portfolio value and cumulative change metrics using the same
-	 * valuation and change calculators as the single-point endpoints.
+	 * Builds a time series of portfolio value and period baseline using one operations load,
+	 * one instrument batch, one market-price batch, then in-memory valuation per point.
 	 */
 	@Transactional(readOnly = true)
 	public PortfolioHistoryResponse history(
@@ -78,46 +105,88 @@ public class PortfolioService {
 			LocalDate to,
 			HistoryInterval interval
 	) {
+		return evaluatePeriod(accountId, from, to, interval).history();
+	}
+
+	/**
+	 * Single coherent period evaluation for the dashboard: history points, period change metrics,
+	 * and end-date positions without separate value/change/history recalculations.
+	 */
+	@Transactional(readOnly = true)
+	public PortfolioPeriodEvaluation evaluatePeriod(
+			UUID accountId,
+			LocalDate from,
+			LocalDate to,
+			HistoryInterval interval
+	) {
 		if (interval == null) {
 			throw DomainExceptions.badRequest("INVALID_INTERVAL", "Parameter 'interval' is required");
 		}
+		if (to.isBefore(from)) {
+			throw DomainExceptions.badRequest(
+					"INVALID_PERIOD",
+					"Parameter 'to' must be on or after 'from'"
+			);
+		}
+
 		BrokerAccount account = accountService.requireAccount(accountId);
 		List<LocalDate> dates = PortfolioHistoryDateGenerator.generate(from, to, interval);
 
-		Instant seriesEnd = EvaluationClock.endOfDayUtc(to);
+		Instant seriesEnd = evaluationClock.endOfDay(to);
 		List<PortfolioOperation> allOperations = operationRepository.findAllByAccountUpTo(accountId, seriesEnd);
 
-		Instant startAsOf = EvaluationClock.endOfDayUtc(from);
+		List<UUID> instrumentIds = PortfolioValueCalculator.instrumentIdsFrom(allOperations);
+		Map<UUID, Instrument> instruments = valueCalculator.loadInstruments(instrumentIds);
+		MarketPriceLookup prices = valueCalculator.loadPrices(instrumentIds, to);
+
+		Instant startAsOf = evaluationClock.endOfDay(from);
 		PortfolioValueResponse startValue = valueCalculator.calculate(
 				accountId,
 				account.getBaseCurrency(),
 				from,
 				allOperations,
-				startAsOf
+				startAsOf,
+				instruments,
+				prices
 		);
 
-		Instant fromExclusive = EvaluationClock.endOfDayUtc(from);
+		Instant fromExclusive = startAsOf;
 		List<PortfolioHistoryPoint> points = new ArrayList<>(dates.size());
+		PortfolioValueResponse endValue = startValue;
+
 		for (LocalDate date : dates) {
-			Instant asOf = EvaluationClock.endOfDayUtc(date);
-			PortfolioValueResponse endValue = valueCalculator.calculate(
+			Instant asOf = evaluationClock.endOfDay(date);
+			PortfolioValueResponse pointValue = valueCalculator.calculate(
 					accountId,
 					account.getBaseCurrency(),
 					date,
 					allOperations,
-					asOf
+					asOf,
+					instruments,
+					prices
 			);
 			List<PortfolioOperation> periodOperations = filterPeriod(allOperations, fromExclusive, asOf);
-			PortfolioChangeResponse change = changeCalculator.calculate(startValue, endValue, periodOperations);
-			points.add(new PortfolioHistoryPoint(
+			PortfolioChangeResponse pointChange = changeCalculator.calculate(startValue, pointValue, periodOperations);
+
+			BigDecimal netExternal = pointChange.netExternalCashFlow();
+			BigDecimal periodBaseline = MoneyMath.money(startValue.totalValue().add(netExternal));
+			BigDecimal investmentResult = pointChange.investmentResult();
+
+			points.add(PortfolioHistoryPoint.of(
 					date,
-					endValue.totalValue(),
-					change.netExternalCashFlow(),
-					change.investmentResult()
+					pointValue.totalValue(),
+					periodBaseline,
+					netExternal,
+					investmentResult
 			));
+			endValue = pointValue;
 		}
 
-		return new PortfolioHistoryResponse(
+		Instant toInclusive = evaluationClock.endOfDay(to);
+		List<PortfolioOperation> fullPeriodOperations = filterPeriod(allOperations, fromExclusive, toInclusive);
+		PortfolioChangeResponse change = changeCalculator.calculate(startValue, endValue, fullPeriodOperations);
+
+		PortfolioHistoryResponse history = new PortfolioHistoryResponse(
 				accountId,
 				from,
 				to,
@@ -125,6 +194,8 @@ public class PortfolioService {
 				account.getBaseCurrency(),
 				List.copyOf(points)
 		);
+
+		return new PortfolioPeriodEvaluation(change, endValue, history);
 	}
 
 	private static List<PortfolioOperation> filterPeriod(

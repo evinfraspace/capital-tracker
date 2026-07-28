@@ -87,8 +87,9 @@ com.evinfraspace.CapitalTracker
 - Нет TWR/XIRR.
 - Нет внешних API брокеров и котировок.
 - Цены вводятся вручную через API.
-- Оценка на дату: конец календарного дня UTC (`date` 23:59:59.999999999 UTC).
+- Оценка на дату: конец календарного дня в настроенной зоне (`capital-tracker.time-zone`, по умолчанию `Europe/Helsinki`).
 - Период `(from, to]`: потоки после конца `from` и до конца `to` включительно.
+- `periodBaseline = startValue + cumulativeNetExternalFlow`; график сравнивает `totalValue` с `periodBaseline`.
 - Нет маржинальной торговли и коротких позиций.
 
 ## 6. Основные финансовые правила

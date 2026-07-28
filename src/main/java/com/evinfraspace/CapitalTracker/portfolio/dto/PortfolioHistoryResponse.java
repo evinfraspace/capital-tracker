@@ -15,4 +15,11 @@ public record PortfolioHistoryResponse(
 		CurrencyCode currency,
 		List<PortfolioHistoryPoint> points
 ) {
+	public PortfolioHistoryPoint firstPoint() {
+		return points.isEmpty() ? null : points.getFirst();
+	}
+
+	public PortfolioHistoryPoint lastPoint() {
+		return points.isEmpty() ? null : points.getLast();
+	}
 }

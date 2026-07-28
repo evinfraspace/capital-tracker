@@ -1,9 +1,7 @@
 package com.evinfraspace.CapitalTracker.web;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 
 import com.evinfraspace.CapitalTracker.common.CurrencyCode;
@@ -15,7 +13,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
- * HTML form model for creating operations. Converts datetime-local to Instant (UTC).
+ * HTML form model for creating operations. Local date-time is interpreted in the configured app zone.
  */
 public class OperationForm {
 
@@ -36,12 +34,11 @@ public class OperationForm {
 	private String externalId;
 	private OperationSource source;
 
-	public CreateOperationRequest toRequest() {
-		Instant occurred = occurredAt == null ? null : occurredAt.toInstant(ZoneOffset.UTC);
+	public CreateOperationRequest toRequest(AppDateTimeSupport dateTimeSupport) {
 		return new CreateOperationRequest(
 				accountId,
 				instrumentId,
-				occurred,
+				dateTimeSupport.toInstant(occurredAt),
 				type,
 				quantity,
 				unitPrice,

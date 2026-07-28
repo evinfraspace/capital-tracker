@@ -24,6 +24,10 @@
 		return Number.isFinite(parsed) ? parsed : null;
 	}
 
+	function formatMoney(value) {
+		return value == null ? "—" : value.toFixed(2);
+	}
+
 	function renderChart(history) {
 		var canvas = document.getElementById("portfolioChart");
 		var empty = document.getElementById("chartEmpty");
@@ -46,8 +50,8 @@
 		var totals = points.map(function (p) {
 			return toNumber(p.totalValue);
 		});
-		var invested = points.map(function (p) {
-			return toNumber(p.cumulativeNetExternalInvested);
+		var baselines = points.map(function (p) {
+			return toNumber(p.periodBaseline);
 		});
 
 		new Chart(canvas, {
@@ -64,8 +68,8 @@
 						spanGaps: true
 					},
 					{
-						label: "Накопленные чистые вложения",
-						data: invested,
+						label: "Капитал без результата периода",
+						data: baselines,
 						borderColor: "#6b7280",
 						backgroundColor: "rgba(107, 114, 128, 0.08)",
 						tension: 0.15,
@@ -92,12 +96,26 @@
 					tooltip: {
 						callbacks: {
 							title: function (items) {
-								return items.length ? items[0].label : "";
+								return items.length ? "Дата: " + items[0].label : "";
 							},
-							label: function (ctx) {
-								var value = ctx.parsed.y;
-								var formatted = value == null ? "—" : value.toFixed(2);
-								return ctx.dataset.label + ": " + formatted;
+							afterBody: function (items) {
+								if (!items.length) {
+									return [];
+								}
+								var index = items[0].dataIndex;
+								var point = points[index];
+								if (!point) {
+									return [];
+								}
+								return [
+									"Стоимость портфеля: " + formatMoney(toNumber(point.totalValue)),
+									"Базовый капитал: " + formatMoney(toNumber(point.periodBaseline)),
+									"Накопленный инвестиционный результат: "
+										+ formatMoney(toNumber(point.cumulativeInvestmentResult))
+								];
+							},
+							label: function () {
+								return null;
 							}
 						}
 					}

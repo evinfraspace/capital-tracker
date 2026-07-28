@@ -7,11 +7,15 @@ services:
       POSTGRES_USER: capital
       POSTGRES_PASSWORD: capital
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - capital_tracker_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U capital -d capital_tracker"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"
+        ]
       interval: 5s
       timeout: 5s
       retries: 10

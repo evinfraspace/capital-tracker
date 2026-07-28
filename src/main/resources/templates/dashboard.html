@@ -22,15 +22,16 @@
 			</select>
 		</label>
 		<label>
-			С
+			Начальная дата оценки
 			<input type="date" name="from" th:value="${from}" required/>
 		</label>
 		<label>
-			По
+			Конечная дата оценки
 			<input type="date" name="to" th:value="${to}" required/>
 		</label>
 		<button type="submit">Рассчитать</button>
 	</form>
+	<p class="muted">Изменение рассчитывается между состояниями портфеля на конец выбранных дней.</p>
 
 	<div th:if="${accounts == null or accounts.isEmpty()}" class="alert alert-info">
 		Счетов пока нет. Создайте счёт на странице <a th:href="@{/accounts}">Счета</a>.
@@ -120,22 +121,28 @@
 				<thead>
 				<tr>
 					<th>Тикер</th>
+					<th>Название</th>
+					<th>Тип</th>
 					<th>Количество</th>
 					<th>Цена</th>
 					<th>Дата цены</th>
 					<th>Стоимость</th>
+					<th>Валюта</th>
 				</tr>
 				</thead>
 				<tbody>
-				<tr th:if="${endValue.positions().isEmpty()}">
-					<td colspan="5">Нет открытых позиций</td>
+				<tr th:if="${positions == null or positions.isEmpty()}">
+					<td colspan="8">Нет открытых позиций</td>
 				</tr>
-				<tr th:each="p : ${endValue.positions()}">
+				<tr th:each="p : ${positions}">
 					<td th:text="${p.ticker()}"></td>
+					<td th:text="${p.instrumentName()}"></td>
+					<td th:text="${p.instrumentType() != null ? p.instrumentType() : '—'}"></td>
 					<td th:text="${p.quantity()}"></td>
-					<td th:replace="~{fragments :: money(${p.marketPrice()}, ${currency})}"></td>
+					<td th:replace="~{fragments :: money(${p.marketPrice()}, ${p.currency()})}"></td>
 					<td th:text="${p.marketPriceDate()}"></td>
-					<td th:replace="~{fragments :: money(${p.marketValue()}, ${currency})}"></td>
+					<td th:replace="~{fragments :: money(${p.marketValue()}, ${p.currency()})}"></td>
+					<td th:text="${p.currency()}"></td>
 				</tr>
 				</tbody>
 			</table>
@@ -148,21 +155,33 @@
 				<tr>
 					<th>Дата</th>
 					<th>Тип</th>
+					<th>Счёт</th>
+					<th>Брокер</th>
+					<th>Тикер</th>
+					<th>Инструмент</th>
+					<th>Количество</th>
+					<th>Цена</th>
 					<th>Сумма</th>
 					<th>Комиссия</th>
-					<th>Инструмент</th>
+					<th>Валюта</th>
 				</tr>
 				</thead>
 				<tbody>
 				<tr th:if="${recentOperations.isEmpty()}">
-					<td colspan="5">Операций нет</td>
+					<td colspan="11">Операций нет</td>
 				</tr>
 				<tr th:each="op : ${recentOperations}">
-					<td th:text="${op.occurredAt()}"></td>
+					<td th:text="${op.occurredAtLocal()}"></td>
 					<td th:text="${op.type()}"></td>
+					<td th:text="${op.accountName()}"></td>
+					<td th:text="${op.broker() != null ? op.broker() : '—'}"></td>
+					<td th:text="${op.instrumentTicker() != null ? op.instrumentTicker() : '—'}"></td>
+					<td th:text="${op.instrumentName() != null ? op.instrumentName() : '—'}"></td>
+					<td th:text="${op.quantity() != null ? op.quantity() : '—'}"></td>
+					<td th:text="${op.unitPrice() != null ? op.unitPrice() : '—'}"></td>
 					<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
 					<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
-					<td th:text="${op.instrumentId() != null ? op.instrumentId() : '—'}"></td>
+					<td th:text="${op.currency()}"></td>
 				</tr>
 				</tbody>
 			</table>

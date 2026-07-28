@@ -11,17 +11,75 @@
 		REDEMPTION: "REDEMPTION: обязательны инструмент, количество и цена. Комиссия — опционально."
 	};
 
+	var visibility = {
+		DEPOSIT: { instrument: false, quantity: false, unitPrice: false, amount: true, fee: false, externalId: true },
+		WITHDRAWAL: { instrument: false, quantity: false, unitPrice: false, amount: true, fee: false, externalId: true },
+		FEE: { instrument: false, quantity: false, unitPrice: false, amount: true, fee: false, externalId: true },
+		TAX: { instrument: false, quantity: false, unitPrice: false, amount: true, fee: false, externalId: true },
+		BUY: { instrument: true, quantity: true, unitPrice: true, amount: true, fee: true, externalId: true },
+		SELL: { instrument: true, quantity: true, unitPrice: true, amount: true, fee: true, externalId: true },
+		DIVIDEND: { instrument: true, quantity: false, unitPrice: false, amount: true, fee: true, externalId: true },
+		COUPON: { instrument: true, quantity: false, unitPrice: false, amount: true, fee: true, externalId: true },
+		REDEMPTION: { instrument: true, quantity: true, unitPrice: true, amount: true, fee: true, externalId: true }
+	};
+
 	var typeSelect = document.getElementById("op-type");
 	var hint = document.getElementById("op-hint");
+	var amountHint = document.getElementById("amount-hint");
 	if (!typeSelect || !hint) {
 		return;
 	}
 
-	function updateHint() {
-		var type = typeSelect.value;
-		hint.textContent = hints[type] || "Выберите тип операции.";
+	function fieldRoot(name) {
+		return document.querySelector('[data-field="' + name + '"]');
 	}
 
-	typeSelect.addEventListener("change", updateHint);
-	updateHint();
+	function inputsIn(root) {
+		if (!root) {
+			return [];
+		}
+		return Array.prototype.slice.call(root.querySelectorAll("input, select, textarea"));
+	}
+
+	function setVisible(name, visible) {
+		var root = fieldRoot(name);
+		if (!root) {
+			return;
+		}
+		root.hidden = !visible;
+		inputsIn(root).forEach(function (el) {
+			if (visible) {
+				el.disabled = false;
+			} else {
+				el.disabled = true;
+				el.removeAttribute("required");
+				if (el.tagName === "SELECT") {
+					el.value = "";
+				} else {
+					el.value = "";
+				}
+			}
+		});
+	}
+
+	function updateForm() {
+		var type = typeSelect.value;
+		hint.textContent = hints[type] || "Выберите тип операции.";
+		var rules = visibility[type] || {};
+		["instrument", "quantity", "unitPrice", "amount", "fee", "externalId"].forEach(function (name) {
+			setVisible(name, rules[name] !== false);
+		});
+		if (amountHint) {
+			if (type === "BUY" || type === "SELL") {
+				amountHint.hidden = false;
+				amountHint.textContent = "Необязательно: сервер вычисляет сумму как quantity × unitPrice.";
+			} else {
+				amountHint.hidden = true;
+				amountHint.textContent = "";
+			}
+		}
+	}
+
+	typeSelect.addEventListener("change", updateForm);
+	updateForm();
 })();

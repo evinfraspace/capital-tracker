@@ -105,6 +105,13 @@
         "method": "GET",
         "url": "{{baseUrl}}/api/portfolio/change?accountId={{accountId}}&from=2024-01-01&to=2024-01-15"
       }
+    },
+    {
+      "name": "8. Portfolio history",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/portfolio/history?accountId={{accountId}}&from=2024-01-10&to=2024-01-15&interval=DAY"
+      }
     }
   ]
 }

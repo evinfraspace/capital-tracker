@@ -19,9 +19,7 @@ import com.evinfraspace.CapitalTracker.operation.dto.OperationResponse;
 import com.evinfraspace.CapitalTracker.portfolio.HistoryInterval;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioHistoryDateGenerator;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioService;
-import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioChangeResponse;
-import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioHistoryResponse;
-import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioValueResponse;
+import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioPeriodEvaluation;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -34,17 +32,23 @@ public class DashboardController {
 	private final BrokerAccountService accountService;
 	private final PortfolioService portfolioService;
 	private final PortfolioOperationService operationService;
+	private final PortfolioUiMapper uiMapper;
+	private final AppDateTimeSupport dateTimeSupport;
 	private final ObjectMapper objectMapper;
 
 	public DashboardController(
 			BrokerAccountService accountService,
 			PortfolioService portfolioService,
 			PortfolioOperationService operationService,
+			PortfolioUiMapper uiMapper,
+			AppDateTimeSupport dateTimeSupport,
 			ObjectMapper objectMapper
 	) {
 		this.accountService = accountService;
 		this.portfolioService = portfolioService;
 		this.operationService = operationService;
+		this.uiMapper = uiMapper;
+		this.dateTimeSupport = dateTimeSupport;
 		this.objectMapper = objectMapper;
 	}
 
@@ -60,6 +64,7 @@ public class DashboardController {
 		model.addAttribute("accountId", accountId);
 		model.addAttribute("from", from);
 		model.addAttribute("to", to);
+		model.addAttribute("timeZoneId", dateTimeSupport.zoneDisplayName());
 
 		if (accountId == null || from == null || to == null) {
 			model.addAttribute("calculated", false);
@@ -70,21 +75,20 @@ public class DashboardController {
 
 		model.addAttribute("calculated", true);
 		try {
-			PortfolioChangeResponse change = portfolioService.change(accountId, from, to);
-			PortfolioValueResponse endValue = portfolioService.value(accountId, to);
 			HistoryInterval interval = chooseInterval(from, to);
-			PortfolioHistoryResponse history = portfolioService.history(accountId, from, to, interval);
+			PortfolioPeriodEvaluation evaluation = portfolioService.evaluatePeriod(accountId, from, to, interval);
 			List<OperationResponse> recentOperations = operationService.search(accountId, null, null, null)
 					.stream()
 					.limit(RECENT_OPERATIONS_LIMIT)
 					.toList();
 
-			model.addAttribute("change", change);
-			model.addAttribute("endValue", endValue);
-			model.addAttribute("history", history);
-			model.addAttribute("chartJson", objectMapper.writeValueAsString(history));
-			model.addAttribute("recentOperations", recentOperations);
-			model.addAttribute("currency", change.currency());
+			model.addAttribute("change", evaluation.change());
+			model.addAttribute("endValue", evaluation.endValue());
+			model.addAttribute("positions", uiMapper.toPositionViews(evaluation.endValue()));
+			model.addAttribute("history", evaluation.history());
+			model.addAttribute("chartJson", objectMapper.writeValueAsString(evaluation.history()));
+			model.addAttribute("recentOperations", uiMapper.toOperationViews(recentOperations));
+			model.addAttribute("currency", evaluation.change().currency());
 			model.addAttribute("historyInterval", interval);
 		}
 		catch (DomainException ex) {

@@ -117,12 +117,18 @@ class WebUiIntegrationTest {
 		JsonNode last = daily.get("points").get(5);
 		assertThat(first.get("date").asText()).isEqualTo("2024-01-10");
 		assertThat(new BigDecimal(first.get("totalValue").asText())).isEqualByComparingTo("100000.00");
+		assertThat(new BigDecimal(first.get("periodBaseline").asText())).isEqualByComparingTo("100000.00");
+		assertThat(new BigDecimal(first.get("cumulativeNetExternalFlow").asText())).isEqualByComparingTo("0.00");
 		assertThat(new BigDecimal(first.get("cumulativeNetExternalInvested").asText())).isEqualByComparingTo("0.00");
 		assertThat(new BigDecimal(first.get("cumulativeInvestmentResult").asText())).isEqualByComparingTo("0.00");
 		assertThat(last.get("date").asText()).isEqualTo("2024-01-15");
 		assertThat(new BigDecimal(last.get("totalValue").asText())).isEqualByComparingTo("101000.00");
+		assertThat(new BigDecimal(last.get("periodBaseline").asText())).isEqualByComparingTo("100000.00");
 		assertThat(new BigDecimal(last.get("cumulativeNetExternalInvested").asText())).isEqualByComparingTo("0.00");
 		assertThat(new BigDecimal(last.get("cumulativeInvestmentResult").asText())).isEqualByComparingTo("1000.00");
+		assertThat(new BigDecimal(last.get("totalValue").asText())
+				.subtract(new BigDecimal(last.get("periodBaseline").asText())))
+				.isEqualByComparingTo(new BigDecimal(last.get("cumulativeInvestmentResult").asText()));
 
 		MvcResult monthlyResult = mockMvc.perform(get("/api/portfolio/history")
 						.param("accountId", accountId.toString())
@@ -136,6 +142,10 @@ class WebUiIntegrationTest {
 		JsonNode monthly = objectMapper.readTree(monthlyResult.getResponse().getContentAsString());
 		assertThat(monthly.get("points").size()).isGreaterThanOrEqualTo(2);
 		assertThat(monthly.get("points").get(0).get("date").asText()).isEqualTo("2024-01-10");
+		assertThat(new BigDecimal(monthly.get("points").get(0).get("periodBaseline").asText()))
+				.isEqualByComparingTo("100000.00");
+		assertThat(new BigDecimal(monthly.get("points").get(0).get("cumulativeInvestmentResult").asText()))
+				.isEqualByComparingTo("0.00");
 		assertThat(monthly.get("points").get(monthly.get("points").size() - 1).get("date").asText())
 				.isEqualTo("2024-03-15");
 	}
@@ -257,8 +267,249 @@ class WebUiIntegrationTest {
 		assertThat(history).isNotNull();
 		assertThat(history.points()).hasSize(3);
 		assertThat(history.points().getFirst().totalValue()).isEqualByComparingTo("50000.00");
+		assertThat(history.points().getFirst().periodBaseline()).isEqualByComparingTo("50000.00");
 		assertThat(history.points().getFirst().cumulativeNetExternalInvested()).isEqualByComparingTo("0.00");
+		assertThat(history.points().getFirst().cumulativeInvestmentResult()).isEqualByComparingTo("0.00");
 		assertThat(result.getResponse().getContentAsString()).contains("PORTFOLIO_HISTORY");
+		assertThat(result.getResponse().getContentAsString()).contains("Начальная дата оценки");
+		assertThat(result.getResponse().getContentAsString())
+				.contains("Изменение рассчитывается между состояниями портфеля на конец выбранных дней");
+	}
+
+	@Test
+	void dashboardUsesPeriodBaselineChartLabel() throws Exception {
+		UUID accountId = createAccount("Baseline Chart", "OTHER", "RUB");
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2024-01-05T10:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 10000,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId));
+
+		mockMvc.perform(get("/")
+						.param("accountId", accountId.toString())
+						.param("from", "2024-01-05")
+						.param("to", "2024-01-06"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("portfolioChart")));
+
+		String js = new String(
+				java.util.Objects.requireNonNull(
+						getClass().getResourceAsStream("/static/js/dashboard.js")
+				).readAllBytes(),
+				java.nio.charset.StandardCharsets.UTF_8
+		);
+		assertThat(js).contains("Капитал без результата периода");
+		assertThat(js).contains("periodBaseline");
+	}
+
+	@Test
+	void operationsPageShowsAccountNameNotOnlyUuid() throws Exception {
+		UUID accountId = createAccount("Named Acc", "T_INVESTMENTS", "RUB");
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2024-03-01T10:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 1000,
+				  "currency": "RUB",
+				  "externalId": "named-dep"
+				}
+				""".formatted(accountId));
+
+		mockMvc.perform(get("/operations"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("Named Acc")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("T_INVESTMENTS")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("Europe/Helsinki")));
+	}
+
+	@Test
+	void dashboardPositionsShowInstrumentName() throws Exception {
+		UUID accountId = createAccount("Pos Acc", "OTHER", "RUB");
+		UUID instrumentId = createInstrument("POSX", "Position Example", "STOCK", "RUB");
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2024-01-01T10:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 10000,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId));
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "instrumentId": "%s",
+				  "occurredAt": "2024-01-01T12:00:00Z",
+				  "type": "BUY",
+				  "quantity": 1,
+				  "unitPrice": 1000,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId, instrumentId));
+		createMarketPrice("""
+				{
+				  "instrumentId": "%s",
+				  "priceDate": "2024-01-01",
+				  "price": 1000,
+				  "currency": "RUB",
+				  "source": "MANUAL"
+				}
+				""".formatted(instrumentId));
+
+		mockMvc.perform(get("/")
+						.param("accountId", accountId.toString())
+						.param("from", "2024-01-01")
+						.param("to", "2024-01-01"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("POSX")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("Position Example")));
+	}
+
+	@Test
+	void htmlOperationFormKeepsValuesAfterDomainError() throws Exception {
+		UUID accountId = createAccount("Keep Form", "OTHER", "RUB");
+
+		mockMvc.perform(post("/operations")
+						.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+						.param("accountId", accountId.toString())
+						.param("occurredAt", "2024-07-01T11:00:00")
+						.param("type", "WITHDRAWAL")
+						.param("amount", "5000")
+						.param("currency", "RUB")
+						.param("source", "MANUAL")
+						.param("externalId", "keep-wd"))
+				.andExpect(status().isOk())
+				.andExpect(view().name("operations"))
+				.andExpect(model().attributeExists("errorMessage"))
+				.andExpect(model().attribute("errorCode", "INSUFFICIENT_CASH"))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("5000")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("keep-wd")));
+	}
+
+	@Test
+	void portfolioHistoryDepositIncreasesBaseline() throws Exception {
+		UUID accountId = createAccount("Flow Acc", "OTHER", "RUB");
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2024-01-01T10:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 100000,
+				  "currency": "RUB",
+				  "externalId": "base-dep"
+				}
+				""".formatted(accountId));
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2024-01-05T10:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 5000,
+				  "currency": "RUB",
+				  "externalId": "extra-dep"
+				}
+				""".formatted(accountId));
+
+		MvcResult result = mockMvc.perform(get("/api/portfolio/history")
+						.param("accountId", accountId.toString())
+						.param("from", "2024-01-01")
+						.param("to", "2024-01-05")
+						.param("interval", "DAY"))
+				.andExpect(status().isOk())
+				.andReturn();
+		JsonNode points = objectMapper.readTree(result.getResponse().getContentAsString()).get("points");
+		JsonNode first = points.get(0);
+		JsonNode last = points.get(points.size() - 1);
+		assertThat(new BigDecimal(first.get("periodBaseline").asText())).isEqualByComparingTo("100000.00");
+		assertThat(new BigDecimal(last.get("periodBaseline").asText())).isEqualByComparingTo("105000.00");
+		assertThat(new BigDecimal(last.get("cumulativeNetExternalFlow").asText())).isEqualByComparingTo("5000.00");
+		assertThat(new BigDecimal(last.get("cumulativeInvestmentResult").asText())).isEqualByComparingTo("0.00");
+	}
+
+	@Test
+	void portfolioHistoryNegativeInvestmentResult() throws Exception {
+		UUID accountId = createAccount("Loss Acc", "OTHER", "RUB");
+		UUID instrumentId = createInstrument("LOSS", "Loss Fund", "FUND", "RUB");
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2024-01-10T10:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 10000,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId));
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "instrumentId": "%s",
+				  "occurredAt": "2024-01-10T12:00:00Z",
+				  "type": "BUY",
+				  "quantity": 10,
+				  "unitPrice": 1000,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId, instrumentId));
+		createMarketPrice("""
+				{
+				  "instrumentId": "%s",
+				  "priceDate": "2024-01-10",
+				  "price": 1000,
+				  "currency": "RUB",
+				  "source": "MANUAL"
+				}
+				""".formatted(instrumentId));
+		createMarketPrice("""
+				{
+				  "instrumentId": "%s",
+				  "priceDate": "2024-01-12",
+				  "price": 900,
+				  "currency": "RUB",
+				  "source": "MANUAL"
+				}
+				""".formatted(instrumentId));
+
+		MvcResult result = mockMvc.perform(get("/api/portfolio/history")
+						.param("accountId", accountId.toString())
+						.param("from", "2024-01-10")
+						.param("to", "2024-01-12")
+						.param("interval", "DAY"))
+				.andExpect(status().isOk())
+				.andReturn();
+		JsonNode last = objectMapper.readTree(result.getResponse().getContentAsString())
+				.get("points").get(2);
+		assertThat(new BigDecimal(last.get("totalValue").asText())).isEqualByComparingTo("9000.00");
+		assertThat(new BigDecimal(last.get("periodBaseline").asText())).isEqualByComparingTo("10000.00");
+		assertThat(new BigDecimal(last.get("cumulativeInvestmentResult").asText())).isEqualByComparingTo("-1000.00");
+	}
+
+	@Test
+	void htmlLocalDateTimeUsesConfiguredZone() throws Exception {
+		UUID accountId = createAccount("TZ Acc", "OTHER", "RUB");
+
+		mockMvc.perform(post("/operations")
+						.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+						.param("accountId", accountId.toString())
+						.param("occurredAt", "2026-07-29T17:00:00")
+						.param("type", "DEPOSIT")
+						.param("amount", "2500")
+						.param("currency", "RUB")
+						.param("source", "MANUAL")
+						.param("externalId", "tz-dep"))
+				.andExpect(status().is3xxRedirection());
+
+		MvcResult list = mockMvc.perform(get("/api/operations")
+						.param("accountId", accountId.toString()))
+				.andExpect(status().isOk())
+				.andReturn();
+		JsonNode ops = objectMapper.readTree(list.getResponse().getContentAsString());
+		assertThat(ops.isArray()).isTrue();
+		assertThat(ops.get(0).get("occurredAt").asText()).isEqualTo("2026-07-29T14:00:00Z");
 	}
 
 	private UUID createAccount(String name, String broker, String currency) throws Exception {

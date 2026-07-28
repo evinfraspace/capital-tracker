@@ -41,10 +41,19 @@ account / instrument / operation / marketprice / portfolio / common / web
 * Внешние потоки капитала — только `DEPOSIT` и `WITHDRAWAL`.
 * Знаки денежного остатка централизованы в `CashFlowRules`.
 * Позиция и cash вычисляются из полной истории операций; отрицательные остатки запрещены.
-* Оценка на дату: операции с `occurredAt` ≤ конец дня UTC выбранной даты.
+* Оценка на дату: операции с `occurredAt` ≤ конец выбранного календарного дня в настроенном часовом поясе (`capital-tracker.time-zone`, по умолчанию `Europe/Helsinki`).
+* `from` / `to` на dashboard и в API — оценка на **конец** начального и конечного дня соответственно.
+* Операции самой даты `from` уже входят в стартовую стоимость и не считаются потоком после начала периода.
 * Цена: ровно одна запись на `(instrument_id, price_date)`; при оценке берётся последняя с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`.
 * Уникальность инструмента: `(ticker, currency)`.
 * Идемпотентность импорта операций: `(account_id, external_id)`.
+
+### Часовой пояс
+
+* В БД и доменной модели время операции хранится как UTC `Instant`.
+* HTML-форма вводит локальное `datetime-local` в зоне `capital-tracker.time-zone`.
+* Конец дня для оценки портфеля считается в той же зоне.
+* Переопределение: `CAPITAL_TRACKER_TIME_ZONE` или `capital-tracker.time-zone=Asia/Tokyo` в properties.
 
 ### Сумма сделки BUY / SELL
 
@@ -106,7 +115,21 @@ residualMarketAndTradingResult =
     investmentResult - dividends - coupons + fees + taxes
 ```
 
-Период изменения `(from, to]`: операции строго после конца дня `from` и до конца дня `to` включительно.
+Период изменения `(from, to]`: операции строго после конца дня `from` и до конца дня `to` включительно
+(конец дня — в настроенном `capital-tracker.time-zone`).
+
+### История и базовая линия периода
+
+```text
+periodBaseline(date) = startValue + cumulativeDepositsAfterStart(date) - cumulativeWithdrawalsAfterStart(date)
+cumulativeInvestmentResult(date) = totalValue(date) - periodBaseline(date)
+```
+
+* `cumulativeNetExternalFlow` — сумма внешних потоков **внутри** выбранного периода (после `from`, до точки).
+* `periodBaseline` — начальная стоимость плюс эти потоки (капитал без результата периода).
+* `cumulativeNetExternalInvested` — совместимое поле REST, равно `cumulativeNetExternalFlow`.
+
+На первой точке: `totalValue = startValue`, `periodBaseline = startValue`, `cumulativeInvestmentResult = 0`.
 
 ## Запуск PostgreSQL
 
@@ -156,11 +179,27 @@ HTML-страницы ошибок: `404`, `409`, `500` (без stack trace).
 На dashboard две линии:
 
 1. **Стоимость портфеля** — `totalValue` на каждую точку.
-2. **Накопленные чистые вложения** — накопленный `netExternalCashFlow` (`deposits − withdrawals`) от начала выбранного периода до точки.
+2. **Капитал без результата периода** — `periodBaseline` (`startValue + cumulativeNetExternalFlow`).
 
-Разница между линиями связана с инвестиционным результатом (рост/падение рынка, дивиденды, комиссии и т.д.). Данные для графика рассчитываются на сервере (`PortfolioService.history`) и только отображаются в браузере (Chart.js). Browser не выполняет финансовых вычислений.
+Tooltip показывает дату, стоимость, базовый капитал и накопленный инвестиционный результат.
+Данные считаются на сервере (`PortfolioService.history` / `evaluatePeriod`); браузер только отображает (Chart.js).
 
 Интервал точек на dashboard выбирается автоматически: `DAY` при периоде ≤ 90 дней, иначе `MONTH`.
+
+### Оптимизации истории
+
+При расчёте периода:
+
+* один раз загружаются операции счёта до конца `to`;
+* пакетно загружаются инструменты и рыночные цены;
+* точки timeline оцениваются в памяти по заранее подготовленным картам;
+* dashboard вызывает `evaluatePeriod` один раз (change + end value + history), без повторных `value`/`change`/`history`.
+
+Ограничения, которые ещё остаются:
+
+* для каждой календарной точки позиции/cash пересчитываются проходом по списку операций (O(dates × operations)), без инкрементального snapshot;
+* snapshot-таблицы и внешний кэш не используются;
+* список операций UI делает batch-загрузку счетов/инструментов, но не join-проекцию в одном SQL.
 
 ### Ограничения истории портфеля
 
