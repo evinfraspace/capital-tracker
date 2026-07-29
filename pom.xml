@@ -28,6 +28,9 @@
 	</scm>
 	<properties>
 		<java.version>21</java.version>
+		<!-- Default: exclude live T-Invest smoke. Profile t-invest-live clears this. -->
+		<surefire.excludedGroups>live-t-invest</surefire.excludedGroups>
+		<surefire.groups></surefire.groups>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -59,6 +62,13 @@
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
 			<scope>runtime</scope>
+		</dependency>
+		<!-- Official T-Invest API Core SDK (pinned). Prefer core over Spring Boot starter
+		     to control client creation and avoid auto-config coupling with Spring Boot 4. -->
+		<dependency>
+			<groupId>ru.tinkoff.piapi</groupId>
+			<artifactId>java-sdk-core</artifactId>
+			<version>1.49.3</version>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -103,7 +113,27 @@
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
 			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!-- Live T-Invest smoke is opt-in via profile t-invest-live -->
+					<excludedGroups>${surefire.excludedGroups}</excludedGroups>
+					<groups>${surefire.groups}</groups>
+				</configuration>
+			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<profile>
+			<id>t-invest-live</id>
+			<properties>
+				<!-- Include live tag and stop excluding it -->
+				<surefire.excludedGroups></surefire.excludedGroups>
+				<surefire.groups>live-t-invest</surefire.groups>
+			</properties>
+		</profile>
+	</profiles>
 
 </project>

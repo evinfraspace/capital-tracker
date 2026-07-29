@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — T-Invest discovery</title>
+</head>
+<body>
+<section>
+	<h1>T-Invest discovery</h1>
+	<p class="muted">
+		Read-only исследовательский адаптер. Не создаёт PortfolioOperation / OperationImportBatch и не подтверждает импорт.
+	</p>
+	<div class="alert alert-error" style="background:#fff8e6;border-color:#e0c36c;color:#5c4a00" th:if="true">
+		Provisional fingerprint не используется для автоматической дедупликации
+	</div>
+	<div th:replace="~{fragments :: messages}"></div>
+	<div class="alert alert-error" th:if="${errorMessage}">
+		<span th:if="${errorCode}" th:text="${errorCode} + ': '"></span>
+		<span th:text="${errorMessage}"></span>
+	</div>
+
+	<section class="panel">
+		<h2>Статус интеграции</h2>
+		<div class="metrics" th:if="${status != null}">
+			<div class="metric">
+				<span class="metric-label">Enabled</span>
+				<span class="metric-value" th:text="${status.enabled()}">false</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Configured</span>
+				<span class="metric-value" th:text="${status.configured()}">false</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Environment</span>
+				<span class="metric-value" th:text="${status.environment()}">PRODUCTION</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Token present</span>
+				<span class="metric-value" th:text="${status.tokenPresent()}">false</span>
+			</div>
+		</div>
+		<p class="muted">Токен никогда не отображается. Источник: переменная окружения <code>T_INVEST_TOKEN</code>.</p>
+		<form method="post" th:action="@{/t-invest/check}">
+			<button type="submit">Проверить подключение</button>
+		</form>
+		<div class="alert alert-error" th:if="${accountsError}">
+			<span th:if="${accountsErrorCode}" th:text="${accountsErrorCode} + ': '"></span>
+			<span th:text="${accountsError}"></span>
+		</div>
+	</section>
+
+	<section class="panel">
+		<h2>Счета T-Invest</h2>
+		<div style="overflow-x:auto" th:if="${accounts != null and !accounts.isEmpty()}">
+			<table>
+				<thead>
+				<tr>
+					<th>External ID</th>
+					<th>Название</th>
+					<th>Тип</th>
+					<th>Статус</th>
+					<th>API</th>
+					<th>Access</th>
+					<th>Связь</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:each="a : ${accounts}">
+					<td class="mono" th:text="${a.externalAccountId()}"></td>
+					<td th:text="${a.name()}"></td>
+					<td th:text="${a.type()}"></td>
+					<td th:text="${a.status()}"></td>
+					<td th:text="${a.apiAvailable()}"></td>
+					<td th:text="${a.accessLevel()}"></td>
+					<td>
+						<span th:if="${a.linkedInternalAccountId() != null}"
+							  th:text="${a.linkedInternalAccountName()} + ' (' + ${a.linkedInternalAccountId()} + ')'"></span>
+						<form th:if="${a.linkedInternalAccountId() == null}" method="post"
+							  th:action="@{/t-invest/account-links}" class="form-inline">
+							<input type="hidden" name="externalAccountId" th:value="${a.externalAccountId()}"/>
+							<select name="internalAccountId" required>
+								<option value="">— счёт —</option>
+								<option th:each="ba : ${brokerAccounts}" th:value="${ba.id()}"
+										th:text="${ba.name()}"></option>
+							</select>
+							<button type="submit">Связать</button>
+						</form>
+					</td>
+				</tr>
+				</tbody>
+			</table>
+		</div>
+		<p class="muted" th:if="${accounts == null or accounts.isEmpty()}">Счета недоступны (интеграция выключена или ошибка подключения).</p>
+	</section>
+
+	<section class="panel">
+		<h2>Запуск discovery</h2>
+		<p class="muted">Период: полуинтервал <code>[fromDate 00:00, toDate+1day 00:00)</code> в таймзоне приложения.</p>
+		<form method="post" th:action="@{/t-invest/discovery-runs}" class="form-grid">
+			<label>
+				External account ID
+				<select name="externalAccountId" required>
+					<option value="">— выберите —</option>
+					<option th:each="a : ${accounts}" th:value="${a.externalAccountId()}"
+							th:text="${a.name()} + ' (' + ${a.externalAccountId()} + ')'"></option>
+				</select>
+			</label>
+			<label>
+				Internal account (опционально)
+				<select name="internalAccountId">
+					<option value="">— не задан —</option>
+					<option th:each="ba : ${brokerAccounts}" th:value="${ba.id()}" th:text="${ba.name()}"></option>
+				</select>
+			</label>
+			<label>
+				С
+				<input type="date" name="fromDate" th:value="${defaultFrom}" required/>
+			</label>
+			<label>
+				По (включительно по календарному дню)
+				<input type="date" name="toDate" th:value="${today}" required/>
+			</label>
+			<div>
+				<button type="submit">Загрузить операции (синхронно)</button>
+			</div>
+		</form>
+	</section>
+
+	<section class="panel" th:if="${run != null}">
+		<h2>Результат discovery</h2>
+		<p>
+			Run <span class="mono" th:text="${run.id()}"></span>
+			· статус <strong th:text="${run.status()}"></strong>
+			· страниц <span th:text="${run.pagesLoaded()}"></span>
+			· операций <span th:text="${run.operationsLoaded()}"></span>
+		</p>
+		<div class="metrics">
+			<div class="metric">
+				<span class="metric-label">Mapped</span>
+				<span class="metric-value" th:text="${run.mappedOperations()}">0</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Unsupported</span>
+				<span class="metric-value" th:text="${run.unsupportedOperations()}">0</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Unresolved instruments</span>
+				<span class="metric-value" th:text="${run.unresolvedInstruments()}">0</span>
+			</div>
+		</div>
+		<p th:if="${run.errorMessage() != null}" class="alert alert-error">
+			<span th:if="${run.errorCode() != null}" th:text="${run.errorCode()} + ': '"></span>
+			<span th:text="${run.errorMessage()}"></span>
+		</p>
+		<p>
+			<a th:href="@{/api/t-invest/discovery-runs/{id}/export(id=${run.id()},includeRawPayload=false)}">
+				Обезличенный экспорт JSON
+			</a>
+		</p>
+
+		<h3>Сводка типов</h3>
+		<table>
+			<thead>
+			<tr>
+				<th>External type</th>
+				<th>Count</th>
+				<th>Suggested</th>
+				<th>Status</th>
+				<th>Review</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:each="t : ${typeSummary}">
+				<td class="mono" th:text="${t.externalOperationType()}"></td>
+				<td th:text="${t.count()}"></td>
+				<td th:text="${t.suggestedCapitalTrackerType()}"></td>
+				<td th:text="${t.mappingStatus()}"></td>
+				<td th:text="${t.reviewReason()}"></td>
+			</tr>
+			</tbody>
+		</table>
+
+		<h3>Discovered instruments</h3>
+		<div style="overflow-x:auto" th:if="${discoveredInstruments != null and !discoveredInstruments.isEmpty()}">
+			<table>
+				<thead>
+				<tr>
+					<th>UID</th>
+					<th>Ticker</th>
+					<th>Name</th>
+					<th>Type</th>
+					<th>Fetch status</th>
+					<th>Fetch error</th>
+					<th>Linked</th>
+					<th>Ops</th>
+					<th>Связать</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:each="di : ${discoveredInstruments.content}">
+					<td class="mono" th:text="${di.instrumentUid()}"></td>
+					<td th:text="${di.ticker()}"></td>
+					<td th:text="${di.name()}"></td>
+					<td th:text="${di.instrumentType()}"></td>
+					<td th:text="${di.fetchStatus()}"></td>
+					<td class="mono" th:text="${di.fetchErrorCode()}"></td>
+					<td class="mono" th:text="${di.linkedInternalInstrumentId()}"></td>
+					<td th:text="${di.operationCount()}"></td>
+					<td>
+						<form th:if="${di.linkedInternalInstrumentId() == null}" method="post"
+							  th:action="@{/t-invest/instrument-links}" class="form-inline">
+							<input type="hidden" name="instrumentUid" th:value="${di.instrumentUid()}"/>
+							<input type="hidden" name="figi" th:value="${di.figi()}"/>
+							<input type="hidden" name="positionUid" th:value="${di.positionUid()}"/>
+							<input type="hidden" name="ticker" th:value="${di.ticker()}"/>
+							<input type="hidden" name="classCode" th:value="${di.classCode()}"/>
+							<input type="hidden" name="runId" th:value="${run.id()}"/>
+							<select name="instrumentId" required>
+								<option value="">— инструмент —</option>
+								<option th:each="i : ${instruments}" th:value="${i.id()}"
+										th:text="${i.ticker()} + ' / ' + ${i.name()}"></option>
+							</select>
+							<button type="submit">Связать UID</button>
+						</form>
+						<span th:if="${di.linkedInternalInstrumentId() != null}">уже связан</span>
+					</td>
+				</tr>
+				</tbody>
+			</table>
+		</div>
+		<p class="muted" th:if="${discoveredInstruments == null or discoveredInstruments.isEmpty()}">Нет instrument snapshots.</p>
+
+		<h3>Unresolved instruments</h3>
+		<table th:if="${unresolvedInstruments != null and !unresolvedInstruments.isEmpty()}">
+			<thead>
+			<tr>
+				<th>UID</th>
+				<th>FIGI</th>
+				<th>Ticker</th>
+				<th>Ops</th>
+				<th>Связать</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:each="u : ${unresolvedInstruments}">
+				<td class="mono" th:text="${u.instrumentUid()}"></td>
+				<td class="mono" th:text="${u.figi()}"></td>
+				<td th:text="${u.ticker()}"></td>
+				<td th:text="${u.operationCount()}"></td>
+				<td>
+					<form method="post" th:action="@{/t-invest/instrument-links}" class="form-inline">
+						<input type="hidden" name="instrumentUid" th:value="${u.instrumentUid()}"/>
+						<input type="hidden" name="figi" th:value="${u.figi()}"/>
+						<input type="hidden" name="ticker" th:value="${u.ticker()}"/>
+						<input type="hidden" name="classCode" th:value="${u.classCode()}"/>
+						<input type="hidden" name="runId" th:value="${run.id()}"/>
+						<select name="instrumentId" required>
+							<option value="">— инструмент —</option>
+							<option th:each="i : ${instruments}" th:value="${i.id()}"
+									th:text="${i.ticker()} + ' / ' + ${i.name()}"></option>
+						</select>
+						<button type="submit">Связать UID</button>
+					</form>
+				</td>
+			</tr>
+			</tbody>
+		</table>
+		<p class="muted" th:if="${unresolvedInstruments == null or unresolvedInstruments.isEmpty()}">Нет неразрешённых UID.</p>
+
+		<h3>Операции</h3>
+		<form method="get" th:action="@{/t-invest}" class="form-grid">
+			<input type="hidden" name="runId" th:value="${run.id()}"/>
+			<label>
+				Type
+				<input type="text" name="operationType" th:value="${operationType}"/>
+			</label>
+			<label>
+				Mapping status
+				<select name="mappingStatus">
+					<option value="">— все —</option>
+					<option th:each="ms : ${mappingStatuses}" th:value="${ms}" th:selected="${mappingStatus == ms}"
+							th:text="${ms}"></option>
+				</select>
+			</label>
+			<label>
+				Instrument UID
+				<input type="text" name="instrumentUid" th:value="${instrumentUid}"/>
+			</label>
+			<label>
+				Currency
+				<input type="text" name="currency" th:value="${currency}"/>
+			</label>
+			<label>
+				<input type="checkbox" name="showRaw" value="true" th:checked="${showRaw}"/>
+				Показать raw payload
+			</label>
+			<div>
+				<button type="submit">Фильтр</button>
+			</div>
+		</form>
+
+		<div style="overflow-x:auto" th:if="${operations != null}">
+			<table>
+				<thead>
+				<tr>
+					<th>#</th>
+					<th>Date</th>
+					<th>Type</th>
+					<th>Mapping</th>
+					<th>Suggested</th>
+					<th>Message</th>
+					<th>UID</th>
+					<th>Payment</th>
+					<th>Price</th>
+					<th>Commission</th>
+					<th>Qty</th>
+					<th>Trades</th>
+					<th>Parent</th>
+					<th>Fingerprint</th>
+					<th>Kind</th>
+					<th>API ID</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:each="o : ${operations.content}">
+					<td th:text="${o.rowNumber()}"></td>
+					<td th:text="${o.occurredAt()}"></td>
+					<td class="mono" th:text="${o.operationType()}"></td>
+					<td th:text="${o.mappingStatus()}"></td>
+					<td th:text="${o.suggestedCapitalTrackerType()}"></td>
+					<td th:text="${o.mappingMessage()}"></td>
+					<td class="mono" th:text="${o.instrumentUid()}"></td>
+					<td th:text="${o.paymentAmount()} + ' ' + ${o.paymentCurrency()}"></td>
+					<td th:text="${o.priceAmount()} + ' ' + ${o.priceCurrency()}"></td>
+					<td th:text="${o.commissionAmount()} + ' ' + ${o.commissionCurrency()}"></td>
+					<td th:text="${o.quantity()}"></td>
+					<td>
+						<span th:text="${o.tradeCount()}"></span>
+						<details th:if="${o.trades() != null and !o.trades().isEmpty()}">
+							<summary>details</summary>
+							<ul>
+								<li th:each="tr : ${o.trades()}"
+									th:text="${tr.sourceIndex()} + ': ' + ${tr.tradeNumber()} + ' @ ' + ${tr.occurredAt()} + ' qty=' + ${tr.quantity()} + ' price=' + ${tr.priceAmount()} + ' ' + ${tr.priceCurrency()}"></li>
+							</ul>
+						</details>
+					</td>
+					<td class="mono" th:text="${o.parentOperationId()}"></td>
+					<td class="mono" th:text="${o.provisionalFingerprint()}"></td>
+					<td th:text="${o.fingerprintKind()}"></td>
+					<td class="mono" th:text="${o.apiOperationId()}"></td>
+				</tr>
+				</tbody>
+			</table>
+			<p class="muted"
+			   th:text="'Страница ' + ${operations.number} + ' / ' + ${operations.totalPages} + ', всего ' + ${operations.totalElements}"></p>
+			<details th:if="${showRaw}">
+				<summary>Raw payload (ограниченная длина, скрыт по умолчанию)</summary>
+				<pre th:each="o : ${operations.content}"
+					 th:if="${o.rawPayload() != null}"
+					 th:text="${o.rawPayload()}"></pre>
+			</details>
+		</div>
+	</section>
+</section>
+</body>
+</html>

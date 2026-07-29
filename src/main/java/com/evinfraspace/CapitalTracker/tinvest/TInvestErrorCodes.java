@@ -1,0 +1,27 @@
+package com.evinfraspace.CapitalTracker.tinvest;
+
+public final class TInvestErrorCodes {
+
+	public static final String T_INVEST_DISABLED = "T_INVEST_DISABLED";
+	public static final String T_INVEST_TOKEN_MISSING = "T_INVEST_TOKEN_MISSING";
+	public static final String T_INVEST_AUTHENTICATION_FAILED = "T_INVEST_AUTHENTICATION_FAILED";
+	public static final String T_INVEST_PERMISSION_DENIED = "T_INVEST_PERMISSION_DENIED";
+	public static final String T_INVEST_RATE_LIMITED = "T_INVEST_RATE_LIMITED";
+	public static final String T_INVEST_TIMEOUT = "T_INVEST_TIMEOUT";
+	public static final String T_INVEST_API_UNAVAILABLE = "T_INVEST_API_UNAVAILABLE";
+	public static final String T_INVEST_INVALID_RESPONSE = "T_INVEST_INVALID_RESPONSE";
+	public static final String T_INVEST_DISCOVERY_LIMIT_EXCEEDED = "T_INVEST_DISCOVERY_LIMIT_EXCEEDED";
+	public static final String T_INVEST_EXPORT_LIMIT_EXCEEDED = "T_INVEST_EXPORT_LIMIT_EXCEEDED";
+	public static final String T_INVEST_DISCOVERY_INTERNAL_ERROR = "T_INVEST_DISCOVERY_INTERNAL_ERROR";
+	public static final String T_INVEST_ACCOUNT_NOT_FOUND = "T_INVEST_ACCOUNT_NOT_FOUND";
+	public static final String T_INVEST_ACCOUNT_LINK_EXISTS = "T_INVEST_ACCOUNT_LINK_EXISTS";
+	public static final String T_INVEST_INSTRUMENT_LINK_EXISTS = "T_INVEST_INSTRUMENT_LINK_EXISTS";
+	public static final String T_INVEST_DISCOVERY_RUN_NOT_FOUND = "T_INVEST_DISCOVERY_RUN_NOT_FOUND";
+	public static final String INSTRUMENT_FETCH_FAILED = "INSTRUMENT_FETCH_FAILED";
+	public static final String INSTRUMENT_NOT_FOUND = "INSTRUMENT_NOT_FOUND";
+	public static final String INSTRUMENT_RESPONSE_INVALID = "INSTRUMENT_RESPONSE_INVALID";
+	public static final String INSTRUMENT_UID_MISSING = "INSTRUMENT_UID_MISSING";
+
+	private TInvestErrorCodes() {
+	}
+}

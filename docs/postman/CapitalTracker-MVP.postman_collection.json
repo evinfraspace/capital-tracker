@@ -8,7 +8,8 @@
     { "key": "baseUrl", "value": "http://localhost:8080" },
     { "key": "accountId", "value": "" },
     { "key": "instrumentId", "value": "" },
-    { "key": "importBatchId", "value": "" }
+    { "key": "importBatchId", "value": "" },
+    { "key": "discoveryRunId", "value": "" }
   ],
   "item": [
     {
@@ -158,6 +159,95 @@
         "method": "GET",
         "description": "Stable order: createdAt DESC, id DESC. Filters: accountId, source, status, createdFrom, createdTo.",
         "url": "{{baseUrl}}/api/operation-imports?accountId={{accountId}}&page=0&size=20"
+      }
+    },
+    {
+      "name": "13. T-Invest status",
+      "request": {
+        "method": "GET",
+        "description": "Read-only status. Never returns the token.",
+        "url": "{{baseUrl}}/api/t-invest/status"
+      }
+    },
+    {
+      "name": "14. T-Invest accounts",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/t-invest/accounts"
+      }
+    },
+    {
+      "name": "15. T-Invest start discovery",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const json = pm.response.json();",
+              "if (json.id) { pm.collectionVariables.set('discoveryRunId', json.id); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"externalAccountId\": \"EXTERNAL_ACCOUNT_ID\",\n  \"internalAccountId\": null,\n  \"from\": \"2025-01-01T00:00:00Z\",\n  \"to\": \"2026-07-29T23:59:59Z\"\n}"
+        },
+        "url": "{{baseUrl}}/api/t-invest/discovery-runs"
+      }
+    },
+    {
+      "name": "16. T-Invest discovery run",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/t-invest/discovery-runs/{{discoveryRunId}}"
+      }
+    },
+    {
+      "name": "17. T-Invest discovery operations",
+      "request": {
+        "method": "GET",
+        "description": "includeRawPayload=false by default. Response includes separate money currencies, trades, provisionalFingerprint.",
+        "url": "{{baseUrl}}/api/t-invest/discovery-runs/{{discoveryRunId}}/operations?page=0&size=50&includeRawPayload=false"
+      }
+    },
+    {
+      "name": "17b. T-Invest discovered instruments",
+      "request": {
+        "method": "GET",
+        "description": "Instrument snapshots for the run: fetch status, metadata, linked instrument, operation count.",
+        "url": "{{baseUrl}}/api/t-invest/discovery-runs/{{discoveryRunId}}/instruments?page=0&size=50"
+      }
+    },
+    {
+      "name": "18. T-Invest operation types",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/t-invest/discovery-runs/{{discoveryRunId}}/operation-types"
+      }
+    },
+    {
+      "name": "18b. T-Invest link instrument",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"instrumentUid\": \"INSTRUMENT_UID\",\n  \"instrumentId\": \"{{instrumentId}}\",\n  \"figi\": null,\n  \"positionUid\": null,\n  \"ticker\": null,\n  \"classCode\": null,\n  \"requestedRunId\": \"{{discoveryRunId}}\"\n}"
+        },
+        "description": "Global UID link. Response includes updatedRuns[] (createdAt DESC) and optional requestedRun. Reclassifies with batch trade load; no T-Invest API calls.",
+        "url": "{{baseUrl}}/api/t-invest/instrument-links"
+      }
+    },
+    {
+      "name": "19. T-Invest anonymized export",
+      "request": {
+        "method": "GET",
+        "description": "Includes trades and instrument snapshots. Token/owner data never exported. Raw payload only when includeRawPayload=true; limits export-max-operations-with-raw / export-max-total-raw-bytes → HTTP 413 T_INVEST_EXPORT_LIMIT_EXCEEDED.",
+        "url": "{{baseUrl}}/api/t-invest/discovery-runs/{{discoveryRunId}}/export?includeRawPayload=false"
       }
     }
   ]

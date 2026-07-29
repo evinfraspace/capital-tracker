@@ -23,7 +23,7 @@ Backend MVP и локальный web-интерфейс для учёта ин�
 Модульный монолит с группировкой по функциональности:
 
 ```text
-account / instrument / operation / operationimport / marketprice / portfolio / common / web
+account / instrument / operation / operationimport / tinvest / marketprice / portfolio / common / web
 ```
 
 * REST-контроллеры не содержат финансовых расчётов и продолжают отдавать JSON.
@@ -85,6 +85,38 @@ POST /api/operation-imports/{batchId}/cancel
 ```
 
 Web UI: `/imports` — загрузка `.json` (источник фиксирован: GENERIC_JSON), preview-таблица, подтверждение; список последних 20 сессий из БД без загрузки всех items. Multipart использует ту же Bean Validation, что REST.
+
+### T-Invest read-only discovery
+
+Модуль `tinvest` — исследовательский read-only адаптер к официальному Java SDK (`java-sdk-core` 1.49.3).
+
+* Токен только из `T_INVEST_TOKEN`; не в БД, HTML, REST, логах, `toString`.
+* Интеграция выключена по умолчанию (`capital-tracker.t-invest.enabled=false`).
+* Discovery сохраняет evidence: operations (отдельные money currencies), trades, instrument snapshots на run; **не** создаёт `PortfolioOperation` / import batch / confirm.
+* API-вызовы вне DB-транзакции; период `[fromInclusive, toExclusive)`; gateway: `toInclusive = toExclusive − 1ns`.
+* Локальные ошибки Instruments API (`INSTRUMENT_NOT_FOUND` / `…_INVALID` / `…_UID_MISSING`) → snapshot `FAILED`, run `COMPLETED`. Фатальные (auth/rate-limit/timeout/unavailable) → run `FAILED` без partial evidence.
+* Linking: batch trades, ответ с `updatedRuns[]`; export с raw payload ограничен (`export-max-operations-with-raw`, `export-max-total-raw-bytes`) → HTTP 413.
+* Diagnostic JSON через Jackson (structured truncation). Неожиданный RuntimeException → `T_INVEST_DISCOVERY_INTERNAL_ERROR` (500), не `T_INVEST_API_UNAVAILABLE`.
+* Live smoke: `.\mvnw.cmd test -Pt-invest-live` (обычный `.\mvnw.cmd clean test` исключает `@Tag("live-t-invest")`).
+* Документация: [docs/tinvest/README.md](docs/tinvest/README.md), [operation-mapping.md](docs/tinvest/operation-mapping.md), [stable-id-investigation.md](docs/tinvest/stable-id-investigation.md).
+
+REST:
+
+```http
+GET  /api/t-invest/status
+GET  /api/t-invest/accounts
+POST /api/t-invest/account-links
+POST /api/t-invest/instrument-links
+POST /api/t-invest/discovery-runs
+GET  /api/t-invest/discovery-runs/{runId}
+GET  /api/t-invest/discovery-runs/{runId}/operations?includeRawPayload=false
+GET  /api/t-invest/discovery-runs/{runId}/operations/{operationId}
+GET  /api/t-invest/discovery-runs/{runId}/instruments
+GET  /api/t-invest/discovery-runs/{runId}/operation-types
+GET  /api/t-invest/discovery-runs/{runId}/export?includeRawPayload=false
+```
+
+Web UI: `/t-invest`.
 
 ### Часовой пояс
 
@@ -354,7 +386,7 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 
 * Нет мультивалютной конвертации (расчёты в базовой валюте счёта).
 * Нет пользователей/авторизации.
-* Нет импорта Т-Инвестиций / СберИнвестиций и автокотировок (есть универсальный слой `operationimport` + вход GENERIC_JSON; брокерские адаптеры ещё не подключены).
+* Есть read-only T-Invest discovery (`tinvest`); полноценный импорт в портфель и адаптер СберИнвестиций ещё не подключены.
 * Нет TWR/XIRR, FIFO и налогового учёта по НК РФ.
 * Нет маржинальной торговли и коротких позиций (cash ≥ 0, quantity ≥ 0 на всей временной линии).
 * Web UI — локальный MVP без сложного дизайна; редактирование/удаление записей не реализовано.
@@ -362,7 +394,7 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 
 ## Следующий этап
 
-1. Адаптер Т-Инвестиций: HTTP-клиент, токены, маппинг FIGI/ISIN → `instrumentId`, стабильный `sourceOperationId`.
+1. Утверждение stable ID по результатам T-Invest discovery → `NormalizedImportBatch` → preview → ручной confirm.
 2. Парсер отчётов СберИнвестиций → `NormalizedImportBatch`.
 3. Загрузка дневных котировок.
 4. Мультивалютность и валюта оценки.

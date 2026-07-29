@@ -10,6 +10,7 @@
 | `instrument` | Ценные бумаги и инструменты |
 | `operation` | Портфельные операции + валидация по типу |
 | `operationimport` | Универсальный пакетный импорт (preview → confirm) |
+| `tinvest` | Read-only discovery T-Invest (без импорта в портфель) |
 | `marketprice` | Дневные рыночные цены |
 | `portfolio` | Расчёт стоимости и изменения портфеля; проверка временной линии |
 | `common` | Валюта, деньги, ошибки API |
@@ -53,7 +54,10 @@
 Сессия preview/confirm и строки пакета. Статусы batch: `PREVIEWED` / `CONFIRMED` / `FAILED` / `CANCELLED`.
 Статусы строк: `NEW` / `DUPLICATE` / `INVALID` / `CONFLICT` / `IMPORTED`.
 
-Миграции: `V1__init_schema.sql`, `V2__harden_market_price_uniqueness.sql`, `V3__operation_import.sql`.
+Миграции: `V1__init_schema.sql`, `V2__harden_market_price_uniqueness.sql`, `V3__operation_import.sql`,
+`V4__harden_operation_import.sql`, `V5__external_broker_identifiers.sql` (T-Invest discovery + external IDs),
+`V6__harden_tinvest_discovery.sql` (instrument snapshots, trades, richer operation evidence),
+`V7__harden_tinvest_discovery_reliability.sql` (`t_invest_discovery_run.error_code`).
 
 ### MarketPrice
 `id`, `instrument`, `priceDate` (LocalDate), `price`, `currency`, `source`.
@@ -69,6 +73,7 @@ com.evinfraspace.CapitalTracker
     ├── instrument/
     ├── operation/
     ├── operationimport/
+    ├── tinvest/
     ├── marketprice/
     ├── portfolio/
     ├── web/
@@ -145,8 +150,9 @@ application service адаптеров.
 V4 добавляет FK на `import_batch_id` и `created_portfolio_operation_id`.
 Hibernate JDBC batching уменьшает round-trips при `saveAll` (не один INSERT на пакет).
 
-Остаётся до адаптера Т-Инвестиций: HTTP-клиент, токены, FIGI/ISIN → `instrumentId`, стабильный
-`sourceOperationId`/`sourceOrder` из API брокера.
+Остаётся после discovery-адаптера T-Invest: утверждение stable `sourceOperationId`,
+маппинг в `NormalizedImportBatch`, вызов универсального preview и ручной confirm.
+См. `docs/tinvest/`.
 
 ### Стоимость на дату
 
