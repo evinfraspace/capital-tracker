@@ -70,8 +70,23 @@ Inline fee + equal child FEE → `DUPLICATE_FEE_REPRESENTATION` (Variant B / sta
 `V4__harden_operation_import.sql`, `V5__external_broker_identifiers.sql` (T-Invest discovery + external IDs),
 `V6__harden_tinvest_discovery.sql` (instrument snapshots, trades, richer operation evidence),
 `V7__harden_tinvest_discovery_reliability.sql` (`t_invest_discovery_run.error_code`),
-`V8__multicurrency_cash_and_settlement.sql` (accrued/settlement/parent on operations + import items).
-V1–V7 не изменяются.
+`V8__multicurrency_cash_and_settlement.sql` (accrued/settlement/parent on operations + import items),
+`V9__account_opening_snapshot.sql` (opening cash/positions + import batch snapshot version).
+V1–V8 не изменяются.
+
+### AccountOpeningSnapshot
+Начальное состояние счёта на `effectiveAt`: cash по валютам и позиции с `valuationUnitPrice` (оценка, не cost basis).
+Не моделируется как `DEPOSIT`/`BUY`. Один активный snapshot на account. Источник: `MANUAL` (запись);
+`T_INVEST` зарезервирован. См. `docs/domain/opening-portfolio-snapshot.md`.
+
+Операции только с `occurredAt > effectiveAt`. Timeline/valuation/import стартуют с opening state.
+Удаление запрещено, если история без snapshot невалидна (`OPENING_SNAPSHOT_REQUIRED_BY_EXISTING_HISTORY`).
+
+Денежные поля нормализуются через `OpeningSnapshotNormalizer` (`MoneyMath`) **до** проверки положительности;
+значения, округляющиеся до нуля, отклоняются (`OPENING_SNAPSHOT_CASH_INVALID` / `OPENING_SNAPSHOT_POSITION_INVALID`).
+
+Для opening-позиций после `effectiveAt` market price ограничена снизу датой начала учёта; цены до tracking start не используются.
+UI `/accounts/{id}/opening-snapshot` поддерживает произвольное число cash/position строк; backend остаётся источником validation.
 
 ### MarketPrice
 `id`, `instrument`, `priceDate` (LocalDate), `price`, `currency`, `source`.
@@ -222,7 +237,9 @@ residualMarketAndTradingResult =
 - [x] Универсальный импорт: preview не пишет операции; confirm атомарный и идемпотентный.
 - [x] Мультивалютный cash ledger + settlement/НКД (V8); value `COMPLETE`/`FX_REQUIRED`; duplicate-fee protection.
 - [x] FX safety для change/history: запрет агрегации при иностранных cash-операциях периода (`PortfolioFxPolicy`); monetary normalization до amount/settlement.
+- [x] Opening portfolio snapshot (V9): cash/positions, timeline/valuation/import, REST + UI.
 - [ ] FX-конвертация (курсы) для aggregate change/history.
 - [ ] T-Invest discovery → `NormalizedImportBatch` mapper (discovery не вызывает import service).
+- [ ] T-Invest → `AccountOpeningSnapshot` (источник `T_INVEST` зарезервирован).
 - [x] `.\mvnw.cmd clean test` успешен (при доступном Docker).
 - [x] README и Postman описывают запуск и сценарий.

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Начальный снимок</title>
+</head>
+<body>
+<section>
+	<h1>Начальный снимок счёта</h1>
+	<p class="muted">
+		Счёт:
+		<strong th:text="${account.name()}"></strong>
+		<span class="mono" th:text="${account.id()}"></span>
+	</p>
+	<div class="alert alert-info">
+		Начальный снимок не считается пополнением или покупкой. Он задаёт состояние портфеля на дату начала учёта
+		для импорта неполной истории.
+	</div>
+	<div th:replace="~{fragments :: messages}"></div>
+
+	<section class="panel" th:if="${snapshot != null}">
+		<h2>Текущий снимок</h2>
+		<p>
+			Дата начала учёта:
+			<strong th:text="${snapshot.effectiveAt()}"></strong>
+			<span class="muted" th:text="'(' + ${timeZoneId} + ')'"></span>
+		</p>
+		<p>Источник: <span th:text="${snapshot.source()}"></span></p>
+		<p th:if="${snapshot.note() != null}">Комментарий: <span th:text="${snapshot.note()}"></span></p>
+
+		<h3>Денежные остатки</h3>
+		<table>
+			<thead>
+			<tr>
+				<th>Валюта</th>
+				<th>Сумма</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${snapshot.cashBalances().isEmpty()}">
+				<td colspan="2">Нет денежных остатков</td>
+			</tr>
+			<tr th:each="c : ${snapshot.cashBalances()}">
+				<td th:text="${c.currency()}"></td>
+				<td th:text="${c.amount()}"></td>
+			</tr>
+			</tbody>
+		</table>
+
+		<h3>Позиции</h3>
+		<table>
+			<thead>
+			<tr>
+				<th>Инструмент</th>
+				<th>Валюта</th>
+				<th>Количество</th>
+				<th>Оценочная цена</th>
+				<th>Начальная оценка</th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${positionViews.isEmpty()}">
+				<td colspan="5">Нет позиций</td>
+			</tr>
+			<tr th:each="p : ${positionViews}">
+				<td th:text="${p.ticker()}"></td>
+				<td th:text="${p.currency()}"></td>
+				<td th:text="${p.quantity()}"></td>
+				<td th:text="${p.valuationUnitPrice()}"></td>
+				<td th:text="${p.marketValue()}"></td>
+			</tr>
+			</tbody>
+		</table>
+
+		<form method="post" th:action="@{/accounts/{id}/opening-snapshot/delete(id=${accountId})}"
+			  onsubmit="return confirm('Удалить начальный снимок?');">
+			<button type="submit" class="danger">Удалить снимок</button>
+		</form>
+	</section>
+
+	<section class="panel">
+		<h2 th:text="${snapshot == null ? 'Создать снимок' : 'Заменить снимок'}">Создать снимок</h2>
+		<form method="post" th:action="@{/accounts/{id}/opening-snapshot(id=${accountId})}"
+			  th:object="${form}" class="form-grid" id="opening-snapshot-form">
+			<label>
+				Дата и время начала учёта
+				<input type="datetime-local" th:field="*{effectiveAtLocal}" required step="1"/>
+				<span class="muted" th:text="'Часовой пояс: ' + ${timeZoneId}"></span>
+			</label>
+			<label>
+				Комментарий
+				<input type="text" th:field="*{note}" maxlength="1024"/>
+			</label>
+
+			<h3>Денежные остатки</h3>
+			<div id="cash-rows" data-row-container="cash">
+				<div class="form-row cash-row" th:each="row, iter : *{cashBalances}" data-row="cash">
+					<label>
+						Валюта
+						<select th:field="*{cashBalances[__${iter.index}__].currency}">
+							<option value="">—</option>
+							<option th:each="c : ${currencies}" th:value="${c}" th:text="${c}"></option>
+						</select>
+					</label>
+					<label>
+						Сумма
+						<input type="number" step="0.00000001" min="0"
+							   th:field="*{cashBalances[__${iter.index}__].amount}"/>
+					</label>
+					<button type="button" class="secondary" data-action="remove-cash">Удалить строку</button>
+				</div>
+			</div>
+			<button type="button" class="secondary" id="add-cash-row" data-action="add-cash">
+				+ Добавить денежный остаток
+			</button>
+
+			<h3>Позиции</h3>
+			<div id="position-rows" data-row-container="position">
+				<div class="form-row position-row" th:each="row, iter : *{positions}" data-row="position">
+					<label>
+						Инструмент
+						<select th:field="*{positions[__${iter.index}__].instrumentId}"
+								data-role="instrument-select">
+							<option value="">—</option>
+							<option th:each="inst : ${instruments}"
+									th:value="${inst.id()}"
+									th:attr="data-currency=${inst.currency()}"
+									th:text="${inst.ticker() + ' (' + inst.currency() + ')'}"></option>
+						</select>
+					</label>
+					<label>
+						Количество
+						<input type="number" step="0.00000001" min="0"
+							   th:field="*{positions[__${iter.index}__].quantity}"/>
+					</label>
+					<label>
+						Оценочная цена
+						<input type="number" step="0.00000001" min="0"
+							   th:field="*{positions[__${iter.index}__].valuationUnitPrice}"/>
+					</label>
+					<span class="muted" data-role="instrument-currency-hint"></span>
+					<button type="button" class="secondary" data-action="remove-position">Удалить строку</button>
+				</div>
+			</div>
+			<button type="button" class="secondary" id="add-position-row" data-action="add-position">
+				+ Добавить позицию
+			</button>
+
+			<button type="submit" th:text="${snapshot == null ? 'Создать' : 'Заменить'}">Сохранить</button>
+		</form>
+	</section>
+
+	<template id="cash-row-template">
+		<div class="form-row cash-row" data-row="cash">
+			<label>
+				Валюта
+				<select name="cashBalances[__INDEX__].currency">
+					<option value="">—</option>
+					<option th:each="c : ${currencies}" th:value="${c}" th:text="${c}"></option>
+				</select>
+			</label>
+			<label>
+				Сумма
+				<input type="number" step="0.00000001" min="0" name="cashBalances[__INDEX__].amount"/>
+			</label>
+			<button type="button" class="secondary" data-action="remove-cash">Удалить строку</button>
+		</div>
+	</template>
+
+	<template id="position-row-template">
+		<div class="form-row position-row" data-row="position">
+			<label>
+				Инструмент
+				<select name="positions[__INDEX__].instrumentId" data-role="instrument-select">
+					<option value="">—</option>
+					<option th:each="inst : ${instruments}"
+							th:value="${inst.id()}"
+							th:attr="data-currency=${inst.currency()}"
+							th:text="${inst.ticker() + ' (' + inst.currency() + ')'}"></option>
+				</select>
+			</label>
+			<label>
+				Количество
+				<input type="number" step="0.00000001" min="0" name="positions[__INDEX__].quantity"/>
+			</label>
+			<label>
+				Оценочная цена
+				<input type="number" step="0.00000001" min="0" name="positions[__INDEX__].valuationUnitPrice"/>
+			</label>
+			<span class="muted" data-role="instrument-currency-hint"></span>
+			<button type="button" class="secondary" data-action="remove-position">Удалить строку</button>
+		</div>
+	</template>
+
+	<p><a th:href="@{/accounts}">← К счетам</a></p>
+	<script th:src="@{/js/opening-snapshot.js}"></script>
+</section>
+</body>
+</html>

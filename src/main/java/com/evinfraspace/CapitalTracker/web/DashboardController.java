@@ -11,6 +11,7 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import com.evinfraspace.CapitalTracker.account.AccountOpeningSnapshotService;
 import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
 import com.evinfraspace.CapitalTracker.account.dto.AccountResponse;
 import com.evinfraspace.CapitalTracker.common.error.DomainException;
@@ -31,6 +32,7 @@ public class DashboardController {
 	private static final int AUTO_DAY_MAX_SPAN = 90;
 
 	private final BrokerAccountService accountService;
+	private final AccountOpeningSnapshotService openingSnapshotService;
 	private final PortfolioService portfolioService;
 	private final PortfolioOperationService operationService;
 	private final PortfolioUiMapper uiMapper;
@@ -39,6 +41,7 @@ public class DashboardController {
 
 	public DashboardController(
 			BrokerAccountService accountService,
+			AccountOpeningSnapshotService openingSnapshotService,
 			PortfolioService portfolioService,
 			PortfolioOperationService operationService,
 			PortfolioUiMapper uiMapper,
@@ -46,6 +49,7 @@ public class DashboardController {
 			ObjectMapper objectMapper
 	) {
 		this.accountService = accountService;
+		this.openingSnapshotService = openingSnapshotService;
 		this.portfolioService = portfolioService;
 		this.operationService = operationService;
 		this.uiMapper = uiMapper;
@@ -66,6 +70,15 @@ public class DashboardController {
 		model.addAttribute("from", from);
 		model.addAttribute("to", to);
 		model.addAttribute("timeZoneId", dateTimeSupport.zoneDisplayName());
+		model.addAttribute("trackingStart", null);
+		model.addAttribute("openingSnapshotLink", null);
+
+		if (accountId != null) {
+			openingSnapshotService.findByAccountId(accountId).ifPresent(snapshot -> {
+				model.addAttribute("trackingStart", snapshot.effectiveAt());
+				model.addAttribute("openingSnapshotLink", "/accounts/" + accountId + "/opening-snapshot");
+			});
+		}
 
 		if (accountId == null || from == null || to == null) {
 			model.addAttribute("calculated", false);

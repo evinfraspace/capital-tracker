@@ -30,6 +30,8 @@ public record ImportBatchResponse(
 		String errorMessage,
 		int importedItems,
 		int skippedDuplicates,
+		UUID openingSnapshotId,
+		Long openingSnapshotVersion,
 		List<ImportItemResponse> items
 ) {
 
@@ -55,6 +57,8 @@ public record ImportBatchResponse(
 				batch.getErrorMessage(),
 				imported,
 				skipped,
+				batch.getOpeningSnapshotId(),
+				batch.getOpeningSnapshotVersion(),
 				items.stream().map(ImportItemResponse::from).toList()
 		);
 	}

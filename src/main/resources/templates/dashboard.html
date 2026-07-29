@@ -8,6 +8,13 @@
 	<h1>CapitalTracker</h1>
 	<p class="muted">Стоимость портфеля и изменение капитала за период</p>
 
+	<p th:if="${trackingStart != null}" class="alert alert-info">
+		Учёт ведётся с:
+		<strong th:text="${trackingStart}"></strong>
+		—
+		<a th:href="${openingSnapshotLink}">Начальный снимок</a>
+	</p>
+
 	<div th:replace="~{fragments :: messages}"></div>
 
 	<form class="panel filters" method="get" th:action="@{/}">

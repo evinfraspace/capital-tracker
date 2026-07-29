@@ -60,6 +60,12 @@ public class OperationImportBatch {
 	@Column(name = "error_message", length = 1024)
 	private String errorMessage;
 
+	@Column(name = "opening_snapshot_id")
+	private UUID openingSnapshotId;
+
+	@Column(name = "opening_snapshot_version")
+	private Long openingSnapshotVersion;
+
 	protected OperationImportBatch() {
 	}
 
@@ -177,6 +183,22 @@ public class OperationImportBatch {
 
 	public void setErrorMessage(String errorMessage) {
 		this.errorMessage = errorMessage;
+	}
+
+	public UUID getOpeningSnapshotId() {
+		return openingSnapshotId;
+	}
+
+	public void setOpeningSnapshotId(UUID openingSnapshotId) {
+		this.openingSnapshotId = openingSnapshotId;
+	}
+
+	public Long getOpeningSnapshotVersion() {
+		return openingSnapshotVersion;
+	}
+
+	public void setOpeningSnapshotVersion(Long openingSnapshotVersion) {
+		this.openingSnapshotVersion = openingSnapshotVersion;
 	}
 
 	public void refreshCounters(int newItems, int duplicateItems, int invalidItems, int conflictItems) {

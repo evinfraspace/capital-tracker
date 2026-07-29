@@ -79,7 +79,13 @@ public interface PortfolioOperationRepository extends JpaRepository<PortfolioOpe
 			  and (:type is null or o.type = :type)
 			  and (cast(:fromInclusive as timestamp) is null or o.occurredAt >= :fromInclusive)
 			  and (cast(:toInclusive as timestamp) is null or o.occurredAt <= :toInclusive)
-			order by o.occurredAt desc, o.createdAt desc
+			order by o.occurredAt desc,
+			         case when o.sourceOrder is null then 1 else 0 end desc,
+			         o.sourceOrder desc,
+			         case when o.externalId is null then 1 else 0 end desc,
+			         o.externalId desc,
+			         o.createdAt desc,
+			         o.id desc
 			""")
 	List<PortfolioOperation> search(
 			@Param("accountId") UUID accountId,

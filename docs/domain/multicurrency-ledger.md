@@ -18,7 +18,11 @@ Cash is maintained as a map `CurrencyCode → balance`, not a single scalar:
 
 * each operation updates only its own `operation.currency` bucket;
 * zero balances are omitted from the map;
-* timeline validation (`PortfolioTimelineValidator`) and position cash (`PositionCalculator.cashBalances`) both use this model.
+* timeline validation (`PortfolioTimelineValidator`) and position cash (`PositionCalculator.cashBalances`) both use this model, optionally seeded from an [opening snapshot](opening-portfolio-snapshot.md).
+
+## Opening snapshot and currency buckets
+
+Opening cash balances and opening positions participate in the bucket of their own currency. A CNY opening balance creates a CNY bucket; RUB+CNY without FX still yields `FX_REQUIRED`. Opening state is not an external flow.
 
 ## Currencies cannot be summed without FX
 

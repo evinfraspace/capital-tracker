@@ -3,6 +3,7 @@ package com.evinfraspace.CapitalTracker.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
@@ -596,6 +597,42 @@ class WebUiIntegrationTest {
 		assertThat(normalized).contains("43971.40");
 		assertThat(normalized).contains("128.17");
 		assertThat(normalized).contains("43843.23");
+	}
+
+	@Test
+	void openingSnapshotPage_showsWarningText() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		UUID accountId = createAccount("UI open snap " + suffix, "OTHER", "RUB");
+
+		mockMvc.perform(get("/accounts/{id}/opening-snapshot", accountId))
+				.andExpect(status().isOk())
+				.andExpect(view().name("opening-snapshot"))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString(
+						"Начальный снимок не считается пополнением или покупкой"
+				)));
+	}
+
+	@Test
+	void dashboard_showsTrackingStartWhenSnapshotExists() throws Exception {
+		String suffix = UUID.randomUUID().toString().substring(0, 8);
+		UUID accountId = createAccount("UI open dash " + suffix, "OTHER", "RUB");
+
+		mockMvc.perform(put("/api/accounts/{id}/opening-snapshot", accountId)
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{
+								  "effectiveAt": "2026-01-01T00:00:00Z",
+								  "source": "MANUAL",
+								  "cashBalances": [{"currency":"RUB","amount":1000}],
+								  "positions": []
+								}
+								"""))
+				.andExpect(status().isOk());
+
+		mockMvc.perform(get("/").param("accountId", accountId.toString()))
+				.andExpect(status().isOk())
+				.andExpect(view().name("dashboard"))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("Учёт ведётся с")));
 	}
 
 	private UUID createAccount(String name, String broker, String currency) throws Exception {

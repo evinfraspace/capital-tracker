@@ -40,18 +40,19 @@ account / instrument / operation / operationimport / tinvest / marketprice / por
 * Покупка/продажа — преобразование cash ↔ актив, не внешний поток.
 * Внешние потоки капитала — только `DEPOSIT` и `WITHDRAWAL`.
 * Знаки денежного остатка централизованы в `CashFlowRules`.
-* Позиция и cash вычисляются из полной истории операций; отрицательные остатки запрещены.
-* Оценка на дату: операции с `occurredAt` ≤ конец выбранного календарного дня в настроенном часовом поясе (`capital-tracker.time-zone`, по умолчанию `Europe/Helsinki`).
-* `from` / `to` на dashboard и в API — оценка на **конец** начального и конечного дня соответственно.
-* Операции самой даты `from` уже входят в стартовую стоимость и не считаются потоком после начала периода.
-* Цена: ровно одна запись на `(instrument_id, price_date)`; при оценке берётся последняя с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`.
+* Позиция и cash вычисляются из полной истории операций **и опционального opening snapshot**; отрицательные остатки запрещены.
+* Opening snapshot — начальное состояние (cash + позиции + `valuationUnitPrice`), не `DEPOSIT`/`BUY`. См. [docs/domain/opening-portfolio-snapshot.md](docs/domain/opening-portfolio-snapshot.md).
+* Оценка на дату: операции с `occurredAt` ≤ конец выбранного календарного дня в настроенном часовом поясе (`capital-tracker.time-zone`, по умолчанию `Europe/Helsinki`). На дате начала учёта оценка берётся на `effectiveAt` snapshot.
+* `from` / `to` на dashboard и в API — оценка на **конец** начального и конечного дня соответственно (кроме дня tracking start = `effectiveAt`).
+* Операции самой даты `from` уже входят в стартовую стоимость и не считаются потоком после начала периода (кроме случая, когда start = opening `effectiveAt`).
+* Цена: ровно одна запись на `(instrument_id, price_date)`; при оценке берётся последняя с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`. На `effectiveAt` для opening-позиций используется `valuationUnitPrice`. После начала учёта для позиций из opening snapshot market price ищется только с `priceDate ≥` даты `effectiveAt` (цены до tracking start не используются). Cash/quantity/price snapshot нормализуются через `MoneyMath` до проверки `> 0`; значения, округляющиеся до нуля, отклоняются доменно.
 * Уникальность инструмента: `(ticker, currency)`.
 * Идемпотентность импортированных операций: `(account_id, source, external_id)`.
 * Cash ведётся **по валютам** (`cashByCurrency`); `baseCurrency` счёта — валюта отчётности, не жёсткий кошелёк. Суммирование валют без FX запрещено.
 * Для BUY/SELL/REDEMPTION: `settlementAmount = amount + accruedInterest` (НКД); cash-flow использует settlement. Amount считается из уже нормализованных `quantity`/`unitPrice` (`OperationMonetaryNormalizer`). См. [docs/domain/trade-settlement.md](docs/domain/trade-settlement.md).
 * Оценка: `COMPLETE` или `FX_REQUIRED`. Aggregate change/history → `409 FX_CONVERSION_REQUIRED`, если valuation неполна **или** в периоде есть cash-операции не в reporting currency (даже при нулевом иностранном остатке). См. [docs/domain/multicurrency-ledger.md](docs/domain/multicurrency-ledger.md).
 * `PositionValueDto.currency` отдаётся в REST value без отдельного instrument lookup.
-* Схема: Flyway **V8** (`accrued_interest`, `settlement_amount`, `parent_external_id`). Миграция V9 для этого этапа не требуется.
+* Схема: Flyway **V9** (`account_opening_snapshot`, cash/position children, import batch snapshot version). V1–V8 не изменяются.
 
 ### Универсальный пакетный импорт
 
@@ -222,7 +223,7 @@ docker compose up -d
 
 Параметры по умолчанию (см. `application.properties` / `compose.yaml`):
 
-* URL: `jdbc:postgresql://localhost:5432/capital_tracker`
+* URL: `jdbc:postgresql://localhost:5433/capital_tracker`
 * user / password: `capital` / `capital`
 
 ## Запуск приложения
@@ -239,8 +240,9 @@ docker compose up -d
 
 | Путь | Описание |
 |------|----------|
-| `/` | Dashboard: выбор счёта, период, показатели, график, позиции, последние операции |
+| `/` | Dashboard: выбор счёта, период, показатели, график, позиции, последние операции; ссылка на начало учёта |
 | `/accounts` | Список и создание брокерских счетов |
+| `/accounts/{id}/opening-snapshot` | Начальный снимок (cash + позиции); динамические строки; не DEPOSIT/BUY |
 | `/instruments` | Список и создание инструментов |
 | `/operations` | Список и создание операций |
 | `/imports` | Пакетный импорт нормализованных операций (GENERIC_JSON) |
@@ -314,6 +316,9 @@ GET /api/portfolio/history?accountId=...&from=YYYY-MM-DD&to=YYYY-MM-DD&interval=
 | POST | `/api/accounts` | Создать счёт |
 | GET | `/api/accounts` | Список счетов |
 | GET | `/api/accounts/{id}` | Счёт по id |
+| GET | `/api/accounts/{id}/opening-snapshot` | Начальный снимок (`204` если нет) |
+| PUT | `/api/accounts/{id}/opening-snapshot` | Создать/заменить снимок |
+| DELETE | `/api/accounts/{id}/opening-snapshot` | Удалить снимок (`204`) |
 | POST | `/api/instruments` | Создать инструмент |
 | GET | `/api/instruments` | Список инструментов |
 | GET | `/api/instruments/{id}` | Инструмент по id |

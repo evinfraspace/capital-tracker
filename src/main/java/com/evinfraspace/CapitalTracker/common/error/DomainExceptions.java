@@ -108,4 +108,54 @@ public final class DomainExceptions {
 	public static DomainException importTimelineConflict(String message) {
 		return conflict("IMPORT_TIMELINE_CONFLICT", message);
 	}
+
+	public static DomainException openingSnapshotInvalid(String message) {
+		return badRequest("OPENING_SNAPSHOT_INVALID", message);
+	}
+
+	public static DomainException openingSnapshotDuplicateCurrency(CurrencyCode currency) {
+		return badRequest(
+				"OPENING_SNAPSHOT_DUPLICATE_CURRENCY",
+				"Duplicate opening cash currency: " + currency
+		);
+	}
+
+	public static DomainException openingSnapshotDuplicateInstrument(UUID instrumentId) {
+		return badRequest(
+				"OPENING_SNAPSHOT_DUPLICATE_INSTRUMENT",
+				"Duplicate opening position instrument: " + instrumentId
+		);
+	}
+
+	public static DomainException openingSnapshotCashInvalid(String message) {
+		return badRequest("OPENING_SNAPSHOT_CASH_INVALID", message);
+	}
+
+	public static DomainException openingSnapshotPositionInvalid(String message) {
+		return badRequest("OPENING_SNAPSHOT_POSITION_INVALID", message);
+	}
+
+	public static OperationNotAfterOpeningSnapshotException operationNotAfterOpeningSnapshot(
+			UUID accountId,
+			Instant operationOccurredAt,
+			Instant snapshotEffectiveAt
+	) {
+		return new OperationNotAfterOpeningSnapshotException(
+				accountId,
+				operationOccurredAt,
+				snapshotEffectiveAt
+		);
+	}
+
+	public static PortfolioBeforeTrackingStartException portfolioBeforeTrackingStart(
+			UUID accountId,
+			Instant requestedAt,
+			Instant trackingStart
+	) {
+		return new PortfolioBeforeTrackingStartException(accountId, requestedAt, trackingStart);
+	}
+
+	public static DomainException openingSnapshotRequiredByExistingHistory(String message) {
+		return conflict("OPENING_SNAPSHOT_REQUIRED_BY_EXISTING_HISTORY", message);
+	}
 }

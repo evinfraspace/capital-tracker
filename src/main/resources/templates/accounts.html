@@ -49,11 +49,12 @@
 				<th>Валюта</th>
 				<th>Создан</th>
 				<th>ID</th>
+				<th></th>
 			</tr>
 			</thead>
 			<tbody>
 			<tr th:if="${accounts.isEmpty()}">
-				<td colspan="5">Счетов нет</td>
+				<td colspan="6">Счетов нет</td>
 			</tr>
 			<tr th:each="a : ${accounts}">
 				<td th:text="${a.name()}"></td>
@@ -61,6 +62,7 @@
 				<td th:text="${a.baseCurrency()}"></td>
 				<td th:text="${a.createdAt()}"></td>
 				<td class="mono" th:text="${a.id()}"></td>
+				<td><a th:href="@{/accounts/{id}/opening-snapshot(id=${a.id()})}">Начальный снимок</a></td>
 			</tr>
 			</tbody>
 		</table>

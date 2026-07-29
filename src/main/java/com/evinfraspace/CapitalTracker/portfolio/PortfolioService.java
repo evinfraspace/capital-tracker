@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.evinfraspace.CapitalTracker.account.AccountOpeningSnapshotService;
 import com.evinfraspace.CapitalTracker.account.BrokerAccount;
 import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
 import com.evinfraspace.CapitalTracker.common.MoneyMath;
@@ -28,6 +29,7 @@ import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioValueResponse;
 public class PortfolioService {
 
 	private final BrokerAccountService accountService;
+	private final AccountOpeningSnapshotService openingSnapshotService;
 	private final PortfolioOperationRepository operationRepository;
 	private final PortfolioValueCalculator valueCalculator;
 	private final PortfolioChangeCalculator changeCalculator;
@@ -35,12 +37,14 @@ public class PortfolioService {
 
 	public PortfolioService(
 			BrokerAccountService accountService,
+			AccountOpeningSnapshotService openingSnapshotService,
 			PortfolioOperationRepository operationRepository,
 			PortfolioValueCalculator valueCalculator,
 			PortfolioChangeCalculator changeCalculator,
 			EvaluationClock evaluationClock
 	) {
 		this.accountService = accountService;
+		this.openingSnapshotService = openingSnapshotService;
 		this.operationRepository = operationRepository;
 		this.valueCalculator = valueCalculator;
 		this.changeCalculator = changeCalculator;
@@ -50,9 +54,17 @@ public class PortfolioService {
 	@Transactional(readOnly = true)
 	public PortfolioValueResponse value(UUID accountId, LocalDate date) {
 		BrokerAccount account = accountService.requireAccount(accountId);
-		Instant asOf = evaluationClock.endOfDay(date);
+		OpeningPortfolioState opening = openingSnapshotService.loadOpeningState(accountId);
+		Instant asOf = resolveValuationInstant(accountId, opening, date);
 		List<PortfolioOperation> operations = operationRepository.findAllByAccountUpTo(accountId, asOf);
-		return valueCalculator.calculate(accountId, account.getBaseCurrency(), date, operations, asOf);
+		return valueCalculator.calculate(
+				accountId,
+				account.getBaseCurrency(),
+				date,
+				opening,
+				operations,
+				asOf
+		);
 	}
 
 	@Transactional(readOnly = true)
@@ -64,18 +76,22 @@ public class PortfolioService {
 			);
 		}
 		BrokerAccount account = accountService.requireAccount(accountId);
+		OpeningPortfolioState opening = openingSnapshotService.loadOpeningState(accountId);
+		requirePeriodNotBeforeTrackingStart(accountId, opening, from);
+
 		Instant toInclusive = evaluationClock.endOfDay(to);
 		List<PortfolioOperation> allOperations = operationRepository.findAllByAccountUpTo(accountId, toInclusive);
 
-		List<UUID> instrumentIds = PortfolioValueCalculator.instrumentIdsFrom(allOperations);
+		List<UUID> instrumentIds = PortfolioValueCalculator.instrumentIdsFrom(opening, allOperations);
 		Map<UUID, Instrument> instruments = valueCalculator.loadInstruments(instrumentIds);
 		MarketPriceLookup prices = valueCalculator.loadPrices(instrumentIds, to);
 
-		Instant fromInclusive = evaluationClock.endOfDay(from);
+		Instant fromInclusive = resolveValuationInstant(accountId, opening, from);
 		PortfolioValueResponse start = valueCalculator.calculate(
 				accountId,
 				account.getBaseCurrency(),
 				from,
+				opening,
 				allOperations,
 				fromInclusive,
 				instruments,
@@ -85,6 +101,7 @@ public class PortfolioService {
 				accountId,
 				account.getBaseCurrency(),
 				to,
+				opening,
 				allOperations,
 				toInclusive,
 				instruments,
@@ -96,10 +113,6 @@ public class PortfolioService {
 		return changeCalculator.calculate(start, end, periodOperations);
 	}
 
-	/**
-	 * Builds a time series of portfolio value and period baseline using one operations load,
-	 * one instrument batch, one market-price batch, then in-memory valuation per point.
-	 */
 	@Transactional(readOnly = true)
 	public PortfolioHistoryResponse history(
 			UUID accountId,
@@ -113,15 +126,6 @@ public class PortfolioService {
 	/**
 	 * Single coherent period evaluation for the dashboard: history points, period change metrics,
 	 * and end-date positions without separate value/change/history recalculations.
-	 *
-	 * <p>Aggregate change/history require:
-	 * <ul>
-	 *   <li>every valuation in the period to be {@link PortfolioValuationStatus#COMPLETE};</li>
-	 *   <li>every cash-affecting operation in the period to use the reporting currency
-	 *       (zero foreign net balance is not enough — see {@link PortfolioFxPolicy}).</li>
-	 * </ul>
-	 * Otherwise throws {@code FX_CONVERSION_REQUIRED}. Callers that need multicurrency balances
-	 * should use {@link #value} instead.
 	 */
 	@Transactional(readOnly = true)
 	public PortfolioPeriodEvaluation evaluatePeriod(
@@ -141,20 +145,24 @@ public class PortfolioService {
 		}
 
 		BrokerAccount account = accountService.requireAccount(accountId);
+		OpeningPortfolioState opening = openingSnapshotService.loadOpeningState(accountId);
+		requirePeriodNotBeforeTrackingStart(accountId, opening, from);
+
 		List<LocalDate> dates = PortfolioHistoryDateGenerator.generate(from, to, interval);
 
 		Instant seriesEnd = evaluationClock.endOfDay(to);
 		List<PortfolioOperation> allOperations = operationRepository.findAllByAccountUpTo(accountId, seriesEnd);
 
-		List<UUID> instrumentIds = PortfolioValueCalculator.instrumentIdsFrom(allOperations);
+		List<UUID> instrumentIds = PortfolioValueCalculator.instrumentIdsFrom(opening, allOperations);
 		Map<UUID, Instrument> instruments = valueCalculator.loadInstruments(instrumentIds);
 		MarketPriceLookup prices = valueCalculator.loadPrices(instrumentIds, to);
 
-		Instant startAsOf = evaluationClock.endOfDay(from);
+		Instant startAsOf = resolveValuationInstant(accountId, opening, from);
 		PortfolioValueResponse startValue = valueCalculator.calculate(
 				accountId,
 				account.getBaseCurrency(),
 				from,
+				opening,
 				allOperations,
 				startAsOf,
 				instruments,
@@ -171,11 +179,12 @@ public class PortfolioService {
 		PortfolioValueResponse endValue = startValue;
 
 		for (LocalDate date : dates) {
-			Instant asOf = evaluationClock.endOfDay(date);
+			Instant asOf = resolveValuationInstant(accountId, opening, date);
 			PortfolioValueResponse pointValue = valueCalculator.calculate(
 					accountId,
 					account.getBaseCurrency(),
 					date,
+					opening,
 					allOperations,
 					asOf,
 					instruments,
@@ -214,12 +223,48 @@ public class PortfolioService {
 		return new PortfolioPeriodEvaluation(change, endValue, history);
 	}
 
-	/**
-	 * End-of-period value plus optional FX warning for the dashboard when aggregates are unavailable.
-	 */
 	@Transactional(readOnly = true)
 	public PortfolioValueResponse valueAt(UUID accountId, LocalDate date) {
 		return value(accountId, date);
+	}
+
+	/**
+	 * Valuation instant for a calendar date. On the tracking-start local date, uses
+	 * {@code effectiveAt} so the first history/change point reflects the opening snapshot.
+	 */
+	Instant resolveValuationInstant(UUID accountId, OpeningPortfolioState opening, LocalDate date) {
+		if (opening.isPresent()) {
+			LocalDate trackingStartDate = opening.effectiveAt().atZone(evaluationClock.zoneId()).toLocalDate();
+			if (date.isBefore(trackingStartDate)) {
+				throw DomainExceptions.portfolioBeforeTrackingStart(
+						accountId,
+						evaluationClock.endOfDay(date),
+						opening.effectiveAt()
+				);
+			}
+			if (date.equals(trackingStartDate)) {
+				return opening.effectiveAt();
+			}
+		}
+		return evaluationClock.endOfDay(date);
+	}
+
+	private void requirePeriodNotBeforeTrackingStart(
+			UUID accountId,
+			OpeningPortfolioState opening,
+			LocalDate from
+	) {
+		if (opening.isEmpty()) {
+			return;
+		}
+		LocalDate trackingStartDate = opening.effectiveAt().atZone(evaluationClock.zoneId()).toLocalDate();
+		if (from.isBefore(trackingStartDate)) {
+			throw DomainExceptions.portfolioBeforeTrackingStart(
+					accountId,
+					evaluationClock.endOfDay(from),
+					opening.effectiveAt()
+			);
+		}
 	}
 
 	private static List<PortfolioOperation> filterPeriod(

@@ -40,6 +40,7 @@ import com.evinfraspace.CapitalTracker.common.error.DomainException;
 import com.evinfraspace.CapitalTracker.operation.OperationSource;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperationRepository;
 import com.evinfraspace.CapitalTracker.operationimport.dto.ImportBatchResponse;
+import com.evinfraspace.CapitalTracker.portfolio.OpeningPortfolioState;
 import com.evinfraspace.CapitalTracker.support.PostgresTestcontainersConfiguration;
 
 import tools.jackson.databind.JsonNode;
@@ -572,6 +573,62 @@ class OperationImportIntegrationTest {
 	}
 
 	@Test
+	void searchDesc_reversesTimelineTieBreakersForSameOccurredAt() throws Exception {
+		UUID accountId = createAccount("Import search tie", "OTHER", "RUB");
+		String at = "2026-06-15T12:00:00Z";
+
+		MvcResult preview = mockMvc.perform(post("/api/operation-imports/preview")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(previewJson(accountId, null, """
+								[
+								  {
+								    "sourceOperationId": "tie-1",
+								    "sourceOrder": 1,
+								    "occurredAt": "%s",
+								    "type": "DEPOSIT",
+								    "amount": 20,
+								    "currency": "RUB"
+								  },
+								  {
+								    "sourceOperationId": "tie-0",
+								    "sourceOrder": 0,
+								    "occurredAt": "%s",
+								    "type": "DEPOSIT",
+								    "amount": 10,
+								    "currency": "RUB"
+								  }
+								]
+								""".formatted(at, at))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.confirmable").value(true))
+				.andReturn();
+		UUID batchId = UUID.fromString(objectMapper.readTree(preview.getResponse().getContentAsString()).get("id").asText());
+		mockMvc.perform(post("/api/operation-imports/{id}/confirm", batchId))
+				.andExpect(status().isOk());
+
+		createManualOperation(accountId, at, "DEPOSIT", 30, "tie-null");
+
+		var timelineAsc = operationRepository.findAllByAccountIdOrdered(accountId);
+		assertThat(timelineAsc).hasSize(3);
+		assertThat(timelineAsc.get(0).getExternalId()).isEqualTo("tie-0");
+		assertThat(timelineAsc.get(0).getSourceOrder()).isEqualTo(0);
+		assertThat(timelineAsc.get(1).getExternalId()).isEqualTo("tie-1");
+		assertThat(timelineAsc.get(1).getSourceOrder()).isEqualTo(1);
+		assertThat(timelineAsc.get(2).getExternalId()).isEqualTo("tie-null");
+		assertThat(timelineAsc.get(2).getSourceOrder()).isNull();
+
+		MvcResult list = mockMvc.perform(get("/api/operations")
+						.param("accountId", accountId.toString()))
+				.andExpect(status().isOk())
+				.andReturn();
+		JsonNode ops = objectMapper.readTree(list.getResponse().getContentAsString());
+		assertThat(ops).hasSize(3);
+		assertThat(ops.get(0).get("externalId").asText()).isEqualTo("tie-null");
+		assertThat(ops.get(1).get("externalId").asText()).isEqualTo("tie-1");
+		assertThat(ops.get(2).get("externalId").asText()).isEqualTo("tie-0");
+	}
+
+	@Test
 	void concurrentConfirm_doesNotDoublePersist() throws Exception {
 		UUID accountId = createAccount("Import concurrent", "OTHER", "RUB");
 		MvcResult preview = mockMvc.perform(post("/api/operation-imports/preview")
@@ -758,7 +815,7 @@ class OperationImportIntegrationTest {
 		var opsLoaded = operationRepository.findAllByAccountIdOrdered(accountId);
 		assertThat(opsLoaded).extracting(o -> o.getExternalId())
 				.containsExactly("a-deposit", "z-withdrawal");
-		assertThat(timelineValidator.findFirstFailure(opsLoaded)).isNull();
+		assertThat(timelineValidator.findFirstFailure(OpeningPortfolioState.empty(), opsLoaded)).isNull();
 		assertThat(opsLoaded.stream()
 				.map(o -> com.evinfraspace.CapitalTracker.portfolio.CashFlowRules.cashDelta(o))
 				.reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add))
@@ -838,7 +895,7 @@ class OperationImportIntegrationTest {
 		var reloaded = operationRepository.findAllByAccountIdOrdered(accountId);
 		assertThat(reloaded).extracting(o -> o.getExternalId())
 				.containsExactly("reload-dep", "reload-wd");
-		assertThat(timelineValidator.findFirstFailure(reloaded)).isNull();
+		assertThat(timelineValidator.findFirstFailure(OpeningPortfolioState.empty(), reloaded)).isNull();
 	}
 
 	@Test

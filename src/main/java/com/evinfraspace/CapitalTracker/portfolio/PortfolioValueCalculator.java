@@ -2,17 +2,20 @@ package com.evinfraspace.CapitalTracker.portfolio;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.stereotype.Component;
 
@@ -34,28 +37,35 @@ public class PortfolioValueCalculator {
 	private final PositionCalculator positionCalculator;
 	private final MarketPriceRepository marketPriceRepository;
 	private final InstrumentRepository instrumentRepository;
+	private final EvaluationClock evaluationClock;
 
 	public PortfolioValueCalculator(
 			PositionCalculator positionCalculator,
 			MarketPriceRepository marketPriceRepository,
-			InstrumentRepository instrumentRepository
+			InstrumentRepository instrumentRepository,
+			EvaluationClock evaluationClock
 	) {
 		this.positionCalculator = positionCalculator;
 		this.marketPriceRepository = marketPriceRepository;
 		this.instrumentRepository = instrumentRepository;
+		this.evaluationClock = evaluationClock;
 	}
 
 	public PortfolioValueResponse calculate(
 			UUID accountId,
 			CurrencyCode reportingCurrency,
 			LocalDate date,
+			OpeningPortfolioState openingState,
 			List<PortfolioOperation> operations,
 			java.time.Instant asOfInclusive
 	) {
-		Map<UUID, BigDecimal> positions = positionCalculator.positions(operations, asOfInclusive);
-		Map<UUID, Instrument> instruments = loadInstruments(positions.keySet());
-		MarketPriceLookup prices = loadPrices(positions.keySet(), date);
-		return calculate(accountId, reportingCurrency, date, operations, asOfInclusive, instruments, prices);
+		OpeningPortfolioState opening = openingState == null ? OpeningPortfolioState.empty() : openingState;
+		Map<UUID, BigDecimal> positions = positionCalculator.positionQuantities(opening, operations, asOfInclusive);
+		Set<UUID> instrumentIds = new HashSet<>(positions.keySet());
+		instrumentIds.addAll(opening.positions().keySet());
+		Map<UUID, Instrument> instruments = loadInstruments(instrumentIds);
+		MarketPriceLookup prices = loadPrices(instrumentIds, date);
+		return calculate(accountId, reportingCurrency, date, opening, operations, asOfInclusive, instruments, prices);
 	}
 
 	/**
@@ -66,13 +76,20 @@ public class PortfolioValueCalculator {
 			UUID accountId,
 			CurrencyCode reportingCurrency,
 			LocalDate date,
+			OpeningPortfolioState openingState,
 			List<PortfolioOperation> operations,
 			java.time.Instant asOfInclusive,
 			Map<UUID, Instrument> instruments,
 			MarketPriceLookup prices
 	) {
-		Map<CurrencyCode, BigDecimal> cashByCurrency = positionCalculator.cashBalances(operations, asOfInclusive);
-		Map<UUID, BigDecimal> positions = positionCalculator.positions(operations, asOfInclusive);
+		OpeningPortfolioState opening = openingState == null ? OpeningPortfolioState.empty() : openingState;
+		Map<CurrencyCode, BigDecimal> cashByCurrency = positionCalculator.cashBalances(
+				opening,
+				operations,
+				asOfInclusive
+		);
+		Map<UUID, BigDecimal> positions = positionCalculator.positionQuantities(opening, operations, asOfInclusive);
+		ZoneId zoneId = evaluationClock.zoneId();
 
 		Map<CurrencyCode, BigDecimal> positionsMvByCurrency = new EnumMap<>(CurrencyCode.class);
 		List<PositionValueDto> positionValues = new ArrayList<>();
@@ -84,23 +101,24 @@ public class PortfolioValueCalculator {
 			if (instrument == null) {
 				throw DomainExceptions.notFound("Instrument not found: " + instrumentId);
 			}
-			MarketPrice marketPrice = prices.requireLatestOnOrBefore(instrumentId, date);
-			if (marketPrice.getCurrency() != instrument.getCurrency()) {
-				throw DomainExceptions.currencyMismatch(
-						"Market price currency " + marketPrice.getCurrency()
-								+ " does not match instrument currency " + instrument.getCurrency()
-								+ " for instrument " + instrumentId
-				);
-			}
-			BigDecimal marketValue = MoneyMath.multiplyMoney(quantity, marketPrice.getPrice());
-			CurrencyCode positionCurrency = instrument.getCurrency();
+			PositionPriceResolver.ResolvedPositionPrice resolved = PositionPriceResolver.resolve(
+					instrumentId,
+					instrument,
+					opening,
+					asOfInclusive,
+					date,
+					zoneId,
+					prices
+			);
+			BigDecimal marketValue = MoneyMath.multiplyMoney(quantity, resolved.unitPrice());
+			CurrencyCode positionCurrency = resolved.currency();
 			positionsMvByCurrency.merge(positionCurrency, marketValue, BigDecimal::add);
 			positionValues.add(new PositionValueDto(
 					instrumentId,
 					instrument.getTicker(),
 					quantity,
-					marketPrice.getPrice(),
-					marketPrice.getPriceDate(),
+					resolved.unitPrice(),
+					resolved.priceDate(),
 					marketValue,
 					positionCurrency
 			));
@@ -174,13 +192,24 @@ public class PortfolioValueCalculator {
 	}
 
 	/**
-	 * Collects instrument ids referenced by operations (for batch preload).
+	 * Collects instrument ids referenced by operations and opening positions (for batch preload).
+	 */
+	public static List<UUID> instrumentIdsFrom(
+			OpeningPortfolioState openingState,
+			List<PortfolioOperation> operations
+	) {
+		OpeningPortfolioState opening = openingState == null ? OpeningPortfolioState.empty() : openingState;
+		Stream<UUID> fromOps = operations.stream()
+				.map(PortfolioOperation::getInstrumentId)
+				.filter(id -> id != null);
+		Stream<UUID> fromOpening = opening.positions().keySet().stream();
+		return Stream.concat(fromOps, fromOpening).distinct().toList();
+	}
+
+	/**
+	 * @deprecated Prefer {@link #instrumentIdsFrom(OpeningPortfolioState, List)}.
 	 */
 	public static List<UUID> instrumentIdsFrom(List<PortfolioOperation> operations) {
-		return operations.stream()
-				.map(PortfolioOperation::getInstrumentId)
-				.filter(id -> id != null)
-				.distinct()
-				.toList();
+		return instrumentIdsFrom(OpeningPortfolioState.empty(), operations);
 	}
 }

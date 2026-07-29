@@ -45,7 +45,7 @@ class PortfolioTimelineValidatorTest {
 
 		InsufficientCashException ex = assertThrows(
 				InsufficientCashException.class,
-				() -> validator.validateAfterInsert(accountId, existing, buy)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, buy)
 		);
 		assertEquals("INSUFFICIENT_CASH", ex.getCode());
 		assertEquals(409, ex.getHttpStatus());
@@ -69,7 +69,7 @@ class PortfolioTimelineValidatorTest {
 
 		assertThrows(
 				InsufficientCashException.class,
-				() -> validator.validateAfterInsert(accountId, existing, withdrawal)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, withdrawal)
 		);
 	}
 
@@ -83,7 +83,7 @@ class PortfolioTimelineValidatorTest {
 		);
 		assertThrows(
 				InsufficientCashException.class,
-				() -> validator.validateAfterInsert(accountId, existing, fee)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, fee)
 		);
 
 		PortfolioOperation tax = op(
@@ -91,7 +91,7 @@ class PortfolioTimelineValidatorTest {
 		);
 		assertThrows(
 				InsufficientCashException.class,
-				() -> validator.validateAfterInsert(accountId, existing, tax)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, tax)
 		);
 	}
 
@@ -110,7 +110,7 @@ class PortfolioTimelineValidatorTest {
 				"0",
 				"2024-01-02T10:00:00Z"
 		);
-		assertDoesNotThrow(() -> validator.validateAfterInsert(accountId, existing, buy));
+		assertDoesNotThrow(() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, buy));
 	}
 
 	@Test
@@ -128,7 +128,7 @@ class PortfolioTimelineValidatorTest {
 				"25",
 				"2024-01-02T10:00:00Z"
 		);
-		assertDoesNotThrow(() -> validator.validateAfterInsert(accountId, existing, buy));
+		assertDoesNotThrow(() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, buy));
 
 		PortfolioOperation tooExpensive = op(
 				UUID.randomUUID(),
@@ -142,7 +142,7 @@ class PortfolioTimelineValidatorTest {
 		);
 		assertThrows(
 				InsufficientCashException.class,
-				() -> validator.validateAfterInsert(accountId, existing, tooExpensive)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, tooExpensive)
 		);
 	}
 
@@ -168,7 +168,7 @@ class PortfolioTimelineValidatorTest {
 
 		PortfolioTimelineViolationException ex = assertThrows(
 				PortfolioTimelineViolationException.class,
-				() -> validator.validateAfterInsert(accountId, existing, midSell)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, midSell)
 		);
 		assertEquals("PORTFOLIO_TIMELINE_VIOLATION", ex.getCode());
 		assertEquals(409, ex.getHttpStatus());
@@ -193,7 +193,7 @@ class PortfolioTimelineValidatorTest {
 
 		assertThrows(
 				PortfolioTimelineViolationException.class,
-				() -> validator.validateAfterInsert(accountId, existing, midWithdrawal)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, midWithdrawal)
 		);
 	}
 
@@ -214,7 +214,7 @@ class PortfolioTimelineValidatorTest {
 				"0",
 				"2024-01-15T10:00:00Z"
 		);
-		assertDoesNotThrow(() -> validator.validateAfterInsert(accountId, existing, midSell));
+		assertDoesNotThrow(() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, midSell));
 	}
 
 	@Test
@@ -236,7 +236,7 @@ class PortfolioTimelineValidatorTest {
 
 		assertThrows(
 				InsufficientPositionException.class,
-				() -> validator.validateAfterInsert(accountId, existing, sell)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, sell)
 		);
 	}
 
@@ -273,7 +273,7 @@ class PortfolioTimelineValidatorTest {
 
 		InsufficientCashException ex = assertThrows(
 				InsufficientCashException.class,
-				() -> validator.validateAfterInsert(accountId, existing, cnyWithdrawal)
+				() -> validator.validateAfterInsert(accountId, OpeningPortfolioState.empty(), existing, cnyWithdrawal)
 		);
 		assertEquals("INSUFFICIENT_CASH", ex.getCode());
 		assertEquals(409, ex.getHttpStatus());
@@ -321,6 +321,7 @@ class PortfolioTimelineValidatorTest {
 
 		assertDoesNotThrow(() -> validator.validateMergedTimeline(
 				accountId,
+				OpeningPortfolioState.empty(),
 				List.of(withdrawal, deposit),
 				Set.of(withdrawal.getId(), deposit.getId())
 		));

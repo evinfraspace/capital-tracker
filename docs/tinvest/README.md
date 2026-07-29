@@ -1,8 +1,9 @@
 # T-Invest read-only discovery
 
 Исследовательский адаптер CapitalTracker к [T-Invest API](https://developer.tbank.ru/invest/intro/intro).
-На этом этапе **не** создаются `PortfolioOperation`, `OperationImportBatch`, не вызывается `OperationImportService.preview/confirm`.
-Discovery остаётся evidence-only; **mapper** discovery → `NormalizedImportBatch` — будущая работа (не вызывать import service из discovery).
+На этом этапе **не** создаются `PortfolioOperation`, `OperationImportBatch`, не вызывается `OperationImportService.preview/confirm`,
+и **не** создаётся `AccountOpeningSnapshot` из T-Invest (источник `T_INVEST` зарезервирован в схеме).
+Discovery остаётся evidence-only; **mapper** discovery → `NormalizedImportBatch` и/или opening snapshot — будущая работа.
 
 ## Evidence model (harden)
 

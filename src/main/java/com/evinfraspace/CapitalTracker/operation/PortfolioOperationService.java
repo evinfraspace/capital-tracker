@@ -10,11 +10,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.evinfraspace.CapitalTracker.account.BrokerAccount;
 import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
+import com.evinfraspace.CapitalTracker.account.AccountOpeningSnapshotService;
 import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
 import com.evinfraspace.CapitalTracker.instrument.Instrument;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentService;
 import com.evinfraspace.CapitalTracker.operation.dto.CreateOperationRequest;
 import com.evinfraspace.CapitalTracker.operation.dto.OperationResponse;
+import com.evinfraspace.CapitalTracker.portfolio.OpeningPortfolioState;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator;
 
 @Service
@@ -22,17 +24,20 @@ public class PortfolioOperationService {
 
 	private final PortfolioOperationRepository repository;
 	private final BrokerAccountService accountService;
+	private final AccountOpeningSnapshotService openingSnapshotService;
 	private final InstrumentService instrumentService;
 	private final PortfolioTimelineValidator timelineValidator;
 
 	public PortfolioOperationService(
 			PortfolioOperationRepository repository,
 			BrokerAccountService accountService,
+			AccountOpeningSnapshotService openingSnapshotService,
 			InstrumentService instrumentService,
 			PortfolioTimelineValidator timelineValidator
 	) {
 		this.repository = repository;
 		this.accountService = accountService;
+		this.openingSnapshotService = openingSnapshotService;
 		this.instrumentService = instrumentService;
 		this.timelineValidator = timelineValidator;
 	}
@@ -95,7 +100,8 @@ public class PortfolioOperationService {
 		);
 
 		List<PortfolioOperation> existing = repository.findAllByAccountIdOrdered(account.getId());
-		timelineValidator.validateAfterInsert(account.getId(), existing, operation);
+		OpeningPortfolioState opening = openingSnapshotService.loadOpeningState(account.getId());
+		timelineValidator.validateAfterInsert(account.getId(), opening, existing, operation);
 
 		return OperationResponse.from(repository.save(operation));
 	}

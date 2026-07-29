@@ -19,6 +19,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.evinfraspace.CapitalTracker.account.AccountOpeningSnapshot;
+import com.evinfraspace.CapitalTracker.account.AccountOpeningSnapshotService;
 import com.evinfraspace.CapitalTracker.account.BrokerAccount;
 import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
 import com.evinfraspace.CapitalTracker.common.MoneyMath;
@@ -38,6 +40,7 @@ import com.evinfraspace.CapitalTracker.operation.PortfolioOperationService;
 import com.evinfraspace.CapitalTracker.operation.dto.CreateOperationRequest;
 import com.evinfraspace.CapitalTracker.operationimport.dto.ImportBatchResponse;
 import com.evinfraspace.CapitalTracker.operationimport.dto.OperationImportBatchSummary;
+import com.evinfraspace.CapitalTracker.portfolio.OpeningPortfolioState;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator.TimelineFailure;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator.TimelineFailureKind;
@@ -70,6 +73,7 @@ public class OperationImportService {
 	private final PortfolioOperationRepository operationRepository;
 	private final InstrumentRepository instrumentRepository;
 	private final BrokerAccountService accountService;
+	private final AccountOpeningSnapshotService openingSnapshotService;
 	private final PortfolioTimelineValidator timelineValidator;
 	private final CapitalTrackerProperties properties;
 
@@ -79,6 +83,7 @@ public class OperationImportService {
 			PortfolioOperationRepository operationRepository,
 			InstrumentRepository instrumentRepository,
 			BrokerAccountService accountService,
+			AccountOpeningSnapshotService openingSnapshotService,
 			PortfolioTimelineValidator timelineValidator,
 			CapitalTrackerProperties properties
 	) {
@@ -87,6 +92,7 @@ public class OperationImportService {
 		this.operationRepository = operationRepository;
 		this.instrumentRepository = instrumentRepository;
 		this.accountService = accountService;
+		this.openingSnapshotService = openingSnapshotService;
 		this.timelineValidator = timelineValidator;
 		this.properties = properties;
 	}
@@ -116,6 +122,10 @@ public class OperationImportService {
 		}
 
 		BrokerAccount account = accountService.requireAccount(normalized.accountId());
+		AccountOpeningSnapshot openingEntity = openingSnapshotService.findEntityByAccountId(account.getId())
+				.orElse(null);
+		OpeningPortfolioState openingState = openingSnapshotService.loadOpeningState(account.getId());
+
 		Instant now = Instant.now();
 		OperationImportBatch batch = new OperationImportBatch(
 				UUID.randomUUID(),
@@ -125,6 +135,10 @@ public class OperationImportService {
 				now
 		);
 		batch.setTotalItems(operations.size());
+		if (openingEntity != null) {
+			batch.setOpeningSnapshotId(openingEntity.getId());
+			batch.setOpeningSnapshotVersion(openingEntity.getVersion());
+		}
 
 		Map<UUID, Instrument> instruments = loadInstruments(operations);
 		Set<String> existingExternalIds = loadExistingExternalIds(account.getId(), normalized.source(), operations);
@@ -134,13 +148,13 @@ public class OperationImportService {
 		int rowNumber = 1;
 		for (NormalizedImportOperation op : operations) {
 			OperationImportItem item = buildItem(batch.getId(), rowNumber, op);
-			classifyRow(item, account, instruments, existingExternalIds, firstSeenRow, op.settlementAmount());
+			classifyRow(item, account, openingState, instruments, existingExternalIds, firstSeenRow, op.settlementAmount());
 			items.add(item);
 			rowNumber++;
 		}
 
 		applyDuplicateFeeProtection(account.getId(), normalized.source(), items);
-		applyTimelineValidation(account.getId(), batch, items);
+		applyTimelineValidation(account.getId(), openingState, batch, items);
 		refreshBatchCounters(batch, items);
 		batchRepository.save(batch);
 		itemRepository.saveAll(items);
@@ -170,6 +184,19 @@ public class OperationImportService {
 		}
 
 		BrokerAccount account = accountService.requireAccountForUpdate(batch.getAccountId());
+		OpeningPortfolioState openingState = openingSnapshotService.loadOpeningState(account.getId());
+		AccountOpeningSnapshot currentSnapshot = openingSnapshotService.findEntityByAccountId(account.getId())
+				.orElse(null);
+		// Snapshot id/version from preview are informational; timeline is always revalidated.
+		if (currentSnapshot != null) {
+			batch.setOpeningSnapshotId(currentSnapshot.getId());
+			batch.setOpeningSnapshotVersion(currentSnapshot.getVersion());
+		}
+		else {
+			batch.setOpeningSnapshotId(null);
+			batch.setOpeningSnapshotVersion(null);
+		}
+
 		List<OperationImportItem> items = itemRepository.findByBatchIdOrderByRowNumberAsc(batchId);
 
 		Map<UUID, Instrument> instruments = loadInstrumentsFromItems(items);
@@ -187,7 +214,7 @@ public class OperationImportService {
 			item.clearError();
 			item.setCreatedPortfolioOperationId(null);
 			// Confirm recomputes settlement; client consistency was checked at preview.
-			reclassifyStoredItem(item, account, instruments, existingExternalIds, firstSeenRow);
+			reclassifyStoredItem(item, account, openingState, instruments, existingExternalIds, firstSeenRow);
 		}
 
 		applyDuplicateFeeProtection(account.getId(), batch.getSource(), items);
@@ -217,7 +244,7 @@ public class OperationImportService {
 		merged.addAll(existing);
 		merged.addAll(toSave);
 
-		TimelineFailure failure = timelineValidator.findFirstFailure(merged);
+		TimelineFailure failure = timelineValidator.findFirstFailure(openingState, merged);
 		if (failure != null) {
 			attributeTimelineFailure(failure, byOperationId, toSave);
 		}
@@ -308,6 +335,7 @@ public class OperationImportService {
 	private void classifyRow(
 			OperationImportItem item,
 			BrokerAccount account,
+			OpeningPortfolioState openingState,
 			Map<UUID, Instrument> instruments,
 			Set<String> existingExternalIds,
 			Map<String, Integer> firstSeenRow,
@@ -321,6 +349,19 @@ public class OperationImportService {
 		if (item.getSourceOrder() < 0) {
 			item.markError(ImportItemStatus.INVALID, ImportErrorCodes.INVALID_SOURCE_ORDER,
 					"sourceOrder must be non-negative");
+			return;
+		}
+
+		if (openingState != null && openingState.isPresent()
+				&& !item.getOccurredAt().isAfter(openingState.effectiveAt())) {
+			item.markError(
+					ImportItemStatus.INVALID,
+					ImportErrorCodes.OPERATION_NOT_AFTER_OPENING_SNAPSHOT,
+					"Operation at " + item.getOccurredAt()
+							+ " must be strictly after opening snapshot effectiveAt "
+							+ openingState.effectiveAt()
+							+ " for account " + account.getId()
+			);
 			return;
 		}
 
@@ -412,11 +453,12 @@ public class OperationImportService {
 	private void reclassifyStoredItem(
 			OperationImportItem item,
 			BrokerAccount account,
+			OpeningPortfolioState openingState,
 			Map<UUID, Instrument> instruments,
 			Set<String> existingExternalIds,
 			Map<String, Integer> firstSeenRow
 	) {
-		classifyRow(item, account, instruments, existingExternalIds, firstSeenRow, null);
+		classifyRow(item, account, openingState, instruments, existingExternalIds, firstSeenRow, null);
 	}
 
 	/**
@@ -535,6 +577,7 @@ public class OperationImportService {
 
 	private void applyTimelineValidation(
 			UUID accountId,
+			OpeningPortfolioState openingState,
 			OperationImportBatch batch,
 			List<OperationImportItem> items
 	) {
@@ -566,7 +609,7 @@ public class OperationImportService {
 		merged.addAll(existing);
 		merged.addAll(provisional);
 
-		TimelineFailure failure = timelineValidator.findFirstFailure(merged);
+		TimelineFailure failure = timelineValidator.findFirstFailure(openingState, merged);
 		if (failure == null) {
 			return;
 		}
@@ -879,6 +922,8 @@ public class OperationImportService {
 				batch.getErrorMessage(),
 				imported,
 				skipped,
+				batch.getOpeningSnapshotId(),
+				batch.getOpeningSnapshotVersion(),
 				itemResponses
 		);
 	}
@@ -896,6 +941,7 @@ public class OperationImportService {
 			case "INSUFFICIENT_CASH" -> ImportErrorCodes.INSUFFICIENT_CASH;
 			case "INSUFFICIENT_POSITION" -> ImportErrorCodes.INSUFFICIENT_POSITION;
 			case "PORTFOLIO_TIMELINE_VIOLATION" -> ImportErrorCodes.TIMELINE_VIOLATION;
+			case "OPERATION_NOT_AFTER_OPENING_SNAPSHOT" -> ImportErrorCodes.OPERATION_NOT_AFTER_OPENING_SNAPSHOT;
 			default -> ImportErrorCodes.INVALID_OPERATION;
 		};
 	}

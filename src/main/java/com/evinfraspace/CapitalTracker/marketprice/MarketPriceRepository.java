@@ -23,6 +23,24 @@ public interface MarketPriceRepository extends JpaRepository<MarketPrice, UUID> 
 		return findFirstByInstrumentIdAndPriceDateLessThanEqualOrderByPriceDateDesc(instrumentId, asOfDate);
 	}
 
+	Optional<MarketPrice> findFirstByInstrumentIdAndPriceDateBetweenOrderByPriceDateDesc(
+			UUID instrumentId,
+			LocalDate fromInclusive,
+			LocalDate toInclusive
+	);
+
+	default Optional<MarketPrice> findLatestInRange(
+			UUID instrumentId,
+			LocalDate fromInclusive,
+			LocalDate toInclusive
+	) {
+		return findFirstByInstrumentIdAndPriceDateBetweenOrderByPriceDateDesc(
+				instrumentId,
+				fromInclusive,
+				toInclusive
+		);
+	}
+
 	@Query("""
 			select p from MarketPrice p
 			where (:instrumentId is null or p.instrumentId = :instrumentId)
@@ -44,6 +62,19 @@ public interface MarketPriceRepository extends JpaRepository<MarketPrice, UUID> 
 			""")
 	List<MarketPrice> findAllByInstrumentIdInAndPriceDateLessThanEqual(
 			@Param("instrumentIds") Collection<UUID> instrumentIds,
+			@Param("toDate") LocalDate toDate
+	);
+
+	@Query("""
+			select p from MarketPrice p
+			where p.instrumentId in :instrumentIds
+			  and p.priceDate >= :fromDate
+			  and p.priceDate <= :toDate
+			order by p.instrumentId asc, p.priceDate asc
+			""")
+	List<MarketPrice> findAllByInstrumentIdInAndPriceDateBetween(
+			@Param("instrumentIds") Collection<UUID> instrumentIds,
+			@Param("fromDate") LocalDate fromDate,
 			@Param("toDate") LocalDate toDate
 	);
 }

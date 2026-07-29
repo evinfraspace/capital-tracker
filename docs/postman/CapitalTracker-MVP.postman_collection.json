@@ -249,6 +249,35 @@
         "description": "Includes trades and instrument snapshots. Token/owner data never exported. Raw payload only when includeRawPayload=true; limits export-max-operations-with-raw / export-max-total-raw-bytes → HTTP 413 T_INVEST_EXPORT_LIMIT_EXCEEDED.",
         "url": "{{baseUrl}}/api/t-invest/discovery-runs/{{discoveryRunId}}/export?includeRawPayload=false"
       }
+    },
+    {
+      "name": "20. Put opening snapshot",
+      "request": {
+        "method": "PUT",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"effectiveAt\": \"2026-01-01T00:00:00Z\",\n  \"source\": \"MANUAL\",\n  \"note\": \"Broker statement\",\n  \"cashBalances\": [\n    { \"currency\": \"RUB\", \"amount\": 80000 },\n    { \"currency\": \"CNY\", \"amount\": 150 }\n  ],\n  \"positions\": [\n    { \"instrumentId\": \"{{instrumentId}}\", \"quantity\": 44, \"valuationUnitPrice\": 965.30 }\n  ]\n}"
+        },
+        "description": "Initial portfolio state — not DEPOSIT/BUY. Operations must be strictly after effectiveAt.",
+        "url": "{{baseUrl}}/api/accounts/{{accountId}}/opening-snapshot"
+      }
+    },
+    {
+      "name": "21. Get opening snapshot",
+      "request": {
+        "method": "GET",
+        "description": "204 No Content when snapshot is absent.",
+        "url": "{{baseUrl}}/api/accounts/{{accountId}}/opening-snapshot"
+      }
+    },
+    {
+      "name": "22. Delete opening snapshot",
+      "request": {
+        "method": "DELETE",
+        "description": "Fails with OPENING_SNAPSHOT_REQUIRED_BY_EXISTING_HISTORY if ops need opening cash/positions.",
+        "url": "{{baseUrl}}/api/accounts/{{accountId}}/opening-snapshot"
+      }
     }
   ]
 }

@@ -16,3 +16,14 @@ Client-provided `settlementAmount` is checked against the settlement computed fr
 
 Sample payload: [sample-normalized-operations.json](sample-normalized-operations.json).
 Domain rules: [../domain/trade-settlement.md](../domain/trade-settlement.md).
+
+## Opening snapshot
+
+Preview and confirm load the account `OpeningPortfolioState` (if any):
+
+* rows with `occurredAt <= effectiveAt` are `INVALID` (`OPERATION_NOT_AFTER_OPENING_SNAPSHOT`);
+* timeline validation starts from opening cash/quantities (not synthetic DEPOSIT/BUY);
+* SELL/WITHDRAWAL backed only by the snapshot can be `NEW`;
+* batch stores `openingSnapshotId` / `openingSnapshotVersion` from preview; confirm always re-reads the snapshot and revalidates the full timeline.
+
+See [../domain/opening-portfolio-snapshot.md](../domain/opening-portfolio-snapshot.md).

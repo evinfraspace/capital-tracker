@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,7 +29,8 @@ class PortfolioValueCalculatorTest {
 	private final PortfolioValueCalculator calculator = new PortfolioValueCalculator(
 			new PositionCalculator(),
 			null,
-			null
+			null,
+			new EvaluationClock(ZoneId.of("Europe/Helsinki"))
 	);
 	private final UUID accountId = UUID.randomUUID();
 	private final UUID rubInstrumentId = UUID.randomUUID();
@@ -47,6 +49,7 @@ class PortfolioValueCalculatorTest {
 				accountId,
 				CurrencyCode.RUB,
 				LocalDate.parse("2024-01-15"),
+				OpeningPortfolioState.empty(),
 				ops,
 				Instant.parse("2024-01-15T23:59:59Z"),
 				Map.of(rubInstrumentId, fund),
@@ -72,6 +75,7 @@ class PortfolioValueCalculatorTest {
 				accountId,
 				CurrencyCode.RUB,
 				LocalDate.parse("2024-01-15"),
+				OpeningPortfolioState.empty(),
 				ops,
 				Instant.parse("2024-01-15T23:59:59Z"),
 				Map.of(),
@@ -104,6 +108,7 @@ class PortfolioValueCalculatorTest {
 				accountId,
 				CurrencyCode.RUB,
 				LocalDate.parse("2024-01-15"),
+				OpeningPortfolioState.empty(),
 				ops,
 				Instant.parse("2024-01-15T23:59:59Z"),
 				Map.of(cnyInstrumentId, stock),

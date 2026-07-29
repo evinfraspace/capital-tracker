@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -18,11 +19,26 @@ import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 public class PositionCalculator {
 
 	/**
-	 * Cash balances by currency as of {@code asOfInclusive}. Currencies are never summed together.
-	 * Zero balances are omitted from the map.
+	 * Cash balances by currency as of {@code asOfInclusive}, starting from opening state.
+	 * Currencies are never summed together. Zero balances are omitted from the map.
 	 */
-	public Map<CurrencyCode, BigDecimal> cashBalances(List<PortfolioOperation> operations, Instant asOfInclusive) {
+	public Map<CurrencyCode, BigDecimal> cashBalances(
+			OpeningPortfolioState openingState,
+			List<PortfolioOperation> operations,
+			Instant asOfInclusive
+	) {
+		Objects.requireNonNull(openingState, "openingState");
+		requireNotBeforeTrackingStart(openingState, asOfInclusive);
+
 		Map<CurrencyCode, BigDecimal> cash = new EnumMap<>(CurrencyCode.class);
+		if (openingState.isPresent()) {
+			if (!asOfInclusive.isAfter(openingState.effectiveAt())) {
+				seedCash(cash, openingState);
+				return omitZeroCash(cash);
+			}
+			seedCash(cash, openingState);
+		}
+
 		for (PortfolioOperation operation : operations) {
 			if (operation.getOccurredAt().isAfter(asOfInclusive)) {
 				continue;
@@ -32,7 +48,8 @@ public class PositionCalculator {
 					.add(CashFlowRules.cashDelta(operation));
 			if (next.signum() == 0) {
 				cash.remove(currency);
-			} else {
+			}
+			else {
 				cash.put(currency, next);
 			}
 		}
@@ -44,15 +61,32 @@ public class PositionCalculator {
 	 * implicitly.
 	 */
 	public BigDecimal cashBalance(
+			OpeningPortfolioState openingState,
 			List<PortfolioOperation> operations,
 			Instant asOfInclusive,
 			CurrencyCode currency
 	) {
-		return cashBalances(operations, asOfInclusive).getOrDefault(currency, BigDecimal.ZERO);
+		return cashBalances(openingState, operations, asOfInclusive)
+				.getOrDefault(currency, BigDecimal.ZERO);
 	}
 
-	public Map<UUID, BigDecimal> positions(List<PortfolioOperation> operations, Instant asOfInclusive) {
+	public Map<UUID, BigDecimal> positionQuantities(
+			OpeningPortfolioState openingState,
+			List<PortfolioOperation> operations,
+			Instant asOfInclusive
+	) {
+		Objects.requireNonNull(openingState, "openingState");
+		requireNotBeforeTrackingStart(openingState, asOfInclusive);
+
 		Map<UUID, BigDecimal> quantities = new LinkedHashMap<>();
+		if (openingState.isPresent()) {
+			if (!asOfInclusive.isAfter(openingState.effectiveAt())) {
+				seedQuantities(quantities, openingState);
+				return quantities;
+			}
+			seedQuantities(quantities, openingState);
+		}
+
 		for (PortfolioOperation operation : operations) {
 			if (operation.getOccurredAt().isAfter(asOfInclusive)) {
 				continue;
@@ -78,14 +112,57 @@ public class PositionCalculator {
 			}
 			if (next.signum() == 0) {
 				quantities.remove(instrumentId);
-			} else {
+			}
+			else {
 				quantities.put(instrumentId, next);
 			}
 		}
 		return quantities;
 	}
 
-	public BigDecimal quantityAt(List<PortfolioOperation> operations, UUID instrumentId, Instant asOfInclusive) {
-		return positions(operations, asOfInclusive).getOrDefault(instrumentId, BigDecimal.ZERO);
+	/**
+	 * @deprecated Use {@link #positionQuantities(OpeningPortfolioState, List, Instant)}.
+	 */
+	public Map<UUID, BigDecimal> positions(
+			OpeningPortfolioState openingState,
+			List<PortfolioOperation> operations,
+			Instant asOfInclusive
+	) {
+		return positionQuantities(openingState, operations, asOfInclusive);
+	}
+
+	public BigDecimal quantityAt(
+			OpeningPortfolioState openingState,
+			List<PortfolioOperation> operations,
+			UUID instrumentId,
+			Instant asOfInclusive
+	) {
+		return positionQuantities(openingState, operations, asOfInclusive)
+				.getOrDefault(instrumentId, BigDecimal.ZERO);
+	}
+
+	private static void requireNotBeforeTrackingStart(OpeningPortfolioState openingState, Instant asOfInclusive) {
+		if (openingState.isPresent() && asOfInclusive.isBefore(openingState.effectiveAt())) {
+			throw DomainExceptions.portfolioBeforeTrackingStart(
+					null,
+					asOfInclusive,
+					openingState.effectiveAt()
+			);
+		}
+	}
+
+	private static void seedCash(Map<CurrencyCode, BigDecimal> cash, OpeningPortfolioState openingState) {
+		cash.putAll(openingState.cashByCurrency());
+	}
+
+	private static void seedQuantities(Map<UUID, BigDecimal> quantities, OpeningPortfolioState openingState) {
+		for (OpeningPositionState position : openingState.positions().values()) {
+			quantities.put(position.instrumentId(), position.quantity());
+		}
+	}
+
+	private static Map<CurrencyCode, BigDecimal> omitZeroCash(Map<CurrencyCode, BigDecimal> cash) {
+		cash.entrySet().removeIf(e -> e.getValue().signum() == 0);
+		return cash;
 	}
 }

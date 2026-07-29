@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -36,20 +37,45 @@ public final class MarketPriceLookup {
 		return new MarketPriceLookup(Map.of());
 	}
 
-	public MarketPrice requireLatestOnOrBefore(UUID instrumentId, LocalDate asOfDate) {
+	public Optional<MarketPrice> findLatestOnOrBefore(UUID instrumentId, LocalDate asOfDate) {
 		NavigableMap<LocalDate, MarketPrice> series = byInstrument.get(instrumentId);
 		if (series == null || series.isEmpty()) {
-			throw DomainExceptions.missingMarketPrice(
-					"No market price for instrument " + instrumentId + " on or before " + asOfDate
-			);
+			return Optional.empty();
 		}
 		Map.Entry<LocalDate, MarketPrice> floor = series.floorEntry(asOfDate);
 		if (floor == null) {
-			throw DomainExceptions.missingMarketPrice(
-					"No market price for instrument " + instrumentId + " on or before " + asOfDate
-			);
+			return Optional.empty();
 		}
-		return floor.getValue();
+		return Optional.of(floor.getValue());
+	}
+
+	/**
+	 * Latest price with {@code fromInclusive <= priceDate <= toInclusive}.
+	 */
+	public Optional<MarketPrice> findLatestInRange(
+			UUID instrumentId,
+			LocalDate fromInclusive,
+			LocalDate toInclusive
+	) {
+		if (fromInclusive == null || toInclusive == null || toInclusive.isBefore(fromInclusive)) {
+			return Optional.empty();
+		}
+		NavigableMap<LocalDate, MarketPrice> series = byInstrument.get(instrumentId);
+		if (series == null || series.isEmpty()) {
+			return Optional.empty();
+		}
+		NavigableMap<LocalDate, MarketPrice> inRange = series.subMap(fromInclusive, true, toInclusive, true);
+		if (inRange.isEmpty()) {
+			return Optional.empty();
+		}
+		return Optional.of(inRange.lastEntry().getValue());
+	}
+
+	public MarketPrice requireLatestOnOrBefore(UUID instrumentId, LocalDate asOfDate) {
+		return findLatestOnOrBefore(instrumentId, asOfDate)
+				.orElseThrow(() -> DomainExceptions.missingMarketPrice(
+						"No market price for instrument " + instrumentId + " on or before " + asOfDate
+				));
 	}
 
 	public List<MarketPrice> allPrices() {
