@@ -3,6 +3,7 @@ package com.evinfraspace.CapitalTracker.portfolio;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -240,6 +241,46 @@ class PortfolioTimelineValidatorTest {
 	}
 
 	@Test
+	void rubSurplusDoesNotCoverCnyShortfall_andFailureIncludesCurrency() {
+		List<PortfolioOperation> existing = List.of(
+				opCurrency(
+						UUID.randomUUID(),
+						OperationType.DEPOSIT,
+						null,
+						null,
+						null,
+						"100000",
+						"0",
+						"0",
+						"100000",
+						CurrencyCode.RUB,
+						"2024-01-01T10:00:00Z"
+				)
+		);
+		PortfolioOperation cnyWithdrawal = opCurrency(
+				UUID.randomUUID(),
+				OperationType.WITHDRAWAL,
+				null,
+				null,
+				null,
+				"50",
+				"0",
+				"0",
+				"50",
+				CurrencyCode.CNY,
+				"2024-01-02T10:00:00Z"
+		);
+
+		InsufficientCashException ex = assertThrows(
+				InsufficientCashException.class,
+				() -> validator.validateAfterInsert(accountId, existing, cnyWithdrawal)
+		);
+		assertEquals("INSUFFICIENT_CASH", ex.getCode());
+		assertEquals(409, ex.getHttpStatus());
+		assertTrue(ex.getMessage().contains("CNY"));
+	}
+
+	@Test
 	void ordersByExternalIdWhenSourceOrderTied() {
 		Instant at = Instant.parse("2024-01-01T10:00:00Z");
 		Instant created = Instant.parse("2024-01-01T12:00:00Z");
@@ -295,6 +336,34 @@ class PortfolioTimelineValidatorTest {
 			String fee,
 			String occurredAt
 	) {
+		return opCurrency(
+				id,
+				type,
+				instrumentId,
+				quantity,
+				unitPrice,
+				amount,
+				fee,
+				"0",
+				amount,
+				CurrencyCode.RUB,
+				occurredAt
+		);
+	}
+
+	private PortfolioOperation opCurrency(
+			UUID id,
+			OperationType type,
+			UUID instrumentId,
+			String quantity,
+			String unitPrice,
+			String amount,
+			String fee,
+			String accrued,
+			String settlement,
+			CurrencyCode currency,
+			String occurredAt
+	) {
 		return new PortfolioOperation(
 				id,
 				accountId,
@@ -304,11 +373,16 @@ class PortfolioTimelineValidatorTest {
 				quantity == null ? null : new BigDecimal(quantity),
 				unitPrice == null ? null : new BigDecimal(unitPrice),
 				new BigDecimal(amount),
+				new BigDecimal(accrued),
+				new BigDecimal(settlement),
 				new BigDecimal(fee),
-				CurrencyCode.RUB,
+				currency,
+				null,
 				null,
 				OperationSource.MANUAL,
-				Instant.parse(occurredAt)
+				Instant.parse(occurredAt),
+				null,
+				null
 		);
 	}
 }

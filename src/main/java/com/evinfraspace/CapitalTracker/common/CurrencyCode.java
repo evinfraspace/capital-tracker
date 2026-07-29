@@ -7,7 +7,9 @@ import java.util.stream.Collectors;
 
 /**
  * Supported ISO-4217 currency codes for MVP.
- * Calculations for an account always run in the account base currency.
+ *
+ * <p>Account {@code baseCurrency} is a reporting currency, not a hard constraint on operations.
+ * Cash and valuation are tracked per currency until FX conversion is available.
  */
 public enum CurrencyCode {
 	RUB,

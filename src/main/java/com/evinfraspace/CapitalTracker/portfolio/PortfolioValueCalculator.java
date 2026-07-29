@@ -4,8 +4,12 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -20,6 +24,7 @@ import com.evinfraspace.CapitalTracker.instrument.InstrumentRepository;
 import com.evinfraspace.CapitalTracker.marketprice.MarketPrice;
 import com.evinfraspace.CapitalTracker.marketprice.MarketPriceRepository;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
+import com.evinfraspace.CapitalTracker.portfolio.dto.CurrencyValueBucket;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PositionValueDto;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioValueResponse;
 
@@ -42,7 +47,7 @@ public class PortfolioValueCalculator {
 
 	public PortfolioValueResponse calculate(
 			UUID accountId,
-			CurrencyCode baseCurrency,
+			CurrencyCode reportingCurrency,
 			LocalDate date,
 			List<PortfolioOperation> operations,
 			java.time.Instant asOfInclusive
@@ -50,26 +55,27 @@ public class PortfolioValueCalculator {
 		Map<UUID, BigDecimal> positions = positionCalculator.positions(operations, asOfInclusive);
 		Map<UUID, Instrument> instruments = loadInstruments(positions.keySet());
 		MarketPriceLookup prices = loadPrices(positions.keySet(), date);
-		return calculate(accountId, baseCurrency, date, operations, asOfInclusive, instruments, prices);
+		return calculate(accountId, reportingCurrency, date, operations, asOfInclusive, instruments, prices);
 	}
 
 	/**
 	 * Values the portfolio using preloaded instruments and prices (no per-position SQL).
+	 * Does not convert or sum across currencies.
 	 */
 	public PortfolioValueResponse calculate(
 			UUID accountId,
-			CurrencyCode baseCurrency,
+			CurrencyCode reportingCurrency,
 			LocalDate date,
 			List<PortfolioOperation> operations,
 			java.time.Instant asOfInclusive,
 			Map<UUID, Instrument> instruments,
 			MarketPriceLookup prices
 	) {
-		BigDecimal cash = MoneyMath.money(positionCalculator.cashBalance(operations, asOfInclusive));
+		Map<CurrencyCode, BigDecimal> cashByCurrency = positionCalculator.cashBalances(operations, asOfInclusive);
 		Map<UUID, BigDecimal> positions = positionCalculator.positions(operations, asOfInclusive);
 
+		Map<CurrencyCode, BigDecimal> positionsMvByCurrency = new EnumMap<>(CurrencyCode.class);
 		List<PositionValueDto> positionValues = new ArrayList<>();
-		BigDecimal positionsMarketValue = MoneyMath.zeroMoney();
 
 		for (Map.Entry<UUID, BigDecimal> entry : positions.entrySet()) {
 			UUID instrumentId = entry.getKey();
@@ -79,34 +85,72 @@ public class PortfolioValueCalculator {
 				throw DomainExceptions.notFound("Instrument not found: " + instrumentId);
 			}
 			MarketPrice marketPrice = prices.requireLatestOnOrBefore(instrumentId, date);
-			if (marketPrice.getCurrency() != baseCurrency) {
+			if (marketPrice.getCurrency() != instrument.getCurrency()) {
 				throw DomainExceptions.currencyMismatch(
 						"Market price currency " + marketPrice.getCurrency()
-								+ " is incompatible with account currency " + baseCurrency
+								+ " does not match instrument currency " + instrument.getCurrency()
 								+ " for instrument " + instrumentId
 				);
 			}
 			BigDecimal marketValue = MoneyMath.multiplyMoney(quantity, marketPrice.getPrice());
-			positionsMarketValue = positionsMarketValue.add(marketValue);
+			CurrencyCode positionCurrency = instrument.getCurrency();
+			positionsMvByCurrency.merge(positionCurrency, marketValue, BigDecimal::add);
 			positionValues.add(new PositionValueDto(
 					instrumentId,
 					instrument.getTicker(),
 					quantity,
 					marketPrice.getPrice(),
 					marketPrice.getPriceDate(),
-					marketValue
+					marketValue,
+					positionCurrency
 			));
 		}
 
-		BigDecimal totalValue = MoneyMath.money(cash.add(positionsMarketValue));
+		Set<CurrencyCode> allCurrencies = EnumSet.noneOf(CurrencyCode.class);
+		allCurrencies.addAll(cashByCurrency.keySet());
+		allCurrencies.addAll(positionsMvByCurrency.keySet());
+
+		List<CurrencyValueBucket> buckets = allCurrencies.stream()
+				.sorted(Comparator.comparing(Enum::name))
+				.map(currency -> {
+					BigDecimal cash = MoneyMath.money(cashByCurrency.getOrDefault(currency, BigDecimal.ZERO));
+					BigDecimal posMv = MoneyMath.money(positionsMvByCurrency.getOrDefault(currency, BigDecimal.ZERO));
+					return new CurrencyValueBucket(currency, cash, posMv, MoneyMath.money(cash.add(posMv)));
+				})
+				.filter(b -> b.cashBalance().signum() != 0 || b.positionsMarketValue().signum() != 0)
+				.toList();
+
+		List<CurrencyCode> unconverted = buckets.stream()
+				.map(CurrencyValueBucket::currency)
+				.filter(c -> c != reportingCurrency)
+				.toList();
+
+		PortfolioValuationStatus status = unconverted.isEmpty()
+				? PortfolioValuationStatus.COMPLETE
+				: PortfolioValuationStatus.FX_REQUIRED;
+
+		BigDecimal reportingCash = MoneyMath.money(
+				cashByCurrency.getOrDefault(reportingCurrency, BigDecimal.ZERO)
+		);
+		BigDecimal reportingPositionsMv = MoneyMath.money(
+				positionsMvByCurrency.getOrDefault(reportingCurrency, BigDecimal.ZERO)
+		);
+		BigDecimal totalValue = status == PortfolioValuationStatus.COMPLETE
+				? MoneyMath.money(reportingCash.add(reportingPositionsMv))
+				: null;
+
 		return new PortfolioValueResponse(
 				accountId,
 				date,
-				baseCurrency,
-				cash,
-				MoneyMath.money(positionsMarketValue),
+				reportingCurrency,
+				reportingCash,
+				reportingPositionsMv,
 				totalValue,
-				List.copyOf(positionValues)
+				List.copyOf(positionValues),
+				reportingCurrency,
+				status,
+				List.copyOf(buckets),
+				List.copyOf(unconverted)
 		);
 	}
 

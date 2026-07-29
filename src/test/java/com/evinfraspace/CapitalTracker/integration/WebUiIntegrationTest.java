@@ -539,6 +539,65 @@ class WebUiIntegrationTest {
 		assertThat(ops.get(0).get("occurredAt").asText()).isEqualTo("2026-07-29T14:00:00Z");
 	}
 
+	@Test
+	void operationsPageShowsSellSettlementDetails() throws Exception {
+		UUID accountId = createAccount("Sell details UI", "OTHER", "RUB");
+		UUID ofzId = createInstrument("OFZUI2", "OFZ UI Details", "BOND", "RUB");
+
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "occurredAt": "2025-04-01T09:00:00Z",
+				  "type": "DEPOSIT",
+				  "amount": 100000,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId));
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "instrumentId": "%s",
+				  "occurredAt": "2025-04-01T10:00:00Z",
+				  "type": "BUY",
+				  "quantity": 44,
+				  "unitPrice": 970.99,
+				  "accruedInterest": 1247.84,
+				  "fee": 0,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId, ofzId));
+		createOperation("""
+				{
+				  "accountId": "%s",
+				  "instrumentId": "%s",
+				  "occurredAt": "2025-04-10T10:00:00Z",
+				  "type": "SELL",
+				  "quantity": 44,
+				  "unitPrice": 970.99,
+				  "accruedInterest": 1247.84,
+				  "fee": 128.17,
+				  "currency": "RUB"
+				}
+				""".formatted(accountId, ofzId));
+
+		MvcResult page = mockMvc.perform(get("/operations"))
+				.andExpect(status().isOk())
+				.andExpect(view().name("operations"))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("Settlement")))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("Cash delta")))
+				.andReturn();
+
+		String normalized = page.getResponse().getContentAsString()
+				.replace('\u00a0', ' ')
+				.replace(" ", "")
+				.replace(",", ".");
+		assertThat(normalized).contains("42723.56");
+		assertThat(normalized).contains("1247.84");
+		assertThat(normalized).contains("43971.40");
+		assertThat(normalized).contains("128.17");
+		assertThat(normalized).contains("43843.23");
+	}
+
 	private UUID createAccount(String name, String broker, String currency) throws Exception {
 		MvcResult result = mockMvc.perform(post("/api/accounts")
 						.contentType(MediaType.APPLICATION_JSON)

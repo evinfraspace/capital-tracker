@@ -37,7 +37,9 @@
 **Уникальность тикера:** `(ticker, currency)` — один тикер может существовать в разных валютах; глобальная уникальность тикера не требуется.
 
 ### PortfolioOperation
-`id`, `account`, `instrument?`, `occurredAt` (UTC Instant), `type`, `quantity?`, `unitPrice?`, `amount`, `fee`, `currency`, `externalId?`, `source` (публичное создание всегда `MANUAL`), `createdAt`.
+`id`, `account`, `instrument?`, `occurredAt` (UTC Instant), `type`, `quantity?`, `unitPrice?`, `amount`,
+`accruedInterest`, `settlementAmount`, `fee`, `currency`, `externalId?`, `parentExternalId?`,
+`source` (публичное создание всегда `MANUAL`), `createdAt`.
 
 Типы: `DEPOSIT`, `WITHDRAWAL`, `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `FEE`, `TAX`, `REDEMPTION`.
 
@@ -45,19 +47,31 @@
 - `BUY` / `SELL`: notional сделки = `quantity × unitPrice` (сервер вычисляет; клиентский `amount` опционален и при наличии должен совпадать).
 - Остальные типы: абсолютная денежная величина операции.
 
+**Settlement / НКД:** `accruedInterest` только для BUY/SELL/REDEMPTION; `settlementAmount = amount + accruedInterest`
+(для прочих типов = `amount`). Cash-flow использует settlement. См. `docs/domain/trade-settlement.md`.
+
 **`fee`:** только для `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `REDEMPTION`. Для `DEPOSIT` / `WITHDRAWAL` / `FEE` / `TAX` — `null` или `0`.
+Inline fee + equal child FEE → `DUPLICATE_FEE_REPRESENTATION` (Variant B / standalone FEE предпочтителен для T-Invest).
 
 **Идемпотентность импорта:** уникальность `(account_id, source, external_id)` при непустом `external_id`.
 Для импорта: обязательный `sourceOrder` (≥ 0, может быть 0 и неуникальным) и опциональный `importBatchId`.
+`parentSourceOperationId` (JSON) → `parentExternalId` после confirm.
 
 ### OperationImportBatch / OperationImportItem
 Сессия preview/confirm и строки пакета. Статусы batch: `PREVIEWED` / `CONFIRMED` / `FAILED` / `CANCELLED`.
 Статусы строк: `NEW` / `DUPLICATE` / `INVALID` / `CONFLICT` / `IMPORTED`.
 
+После успешной monetary-нормализации preview сохраняет в item полный результат `OperationMonetaryNormalizer`
+(`quantity`, `unitPrice`, `amount`, `accruedInterest`, `settlementAmount`, `fee`). Preview response
+строится из сохранённого item; confirm повторно валидирует, но не получает другой rounding result.
+Для BUY/SELL на сохранённом item: `amount = MoneyMath.multiplyMoney(quantity, unitPrice)`.
+
 Миграции: `V1__init_schema.sql`, `V2__harden_market_price_uniqueness.sql`, `V3__operation_import.sql`,
 `V4__harden_operation_import.sql`, `V5__external_broker_identifiers.sql` (T-Invest discovery + external IDs),
 `V6__harden_tinvest_discovery.sql` (instrument snapshots, trades, richer operation evidence),
-`V7__harden_tinvest_discovery_reliability.sql` (`t_invest_discovery_run.error_code`).
+`V7__harden_tinvest_discovery_reliability.sql` (`t_invest_discovery_run.error_code`),
+`V8__multicurrency_cash_and_settlement.sql` (accrued/settlement/parent on operations + import items).
+V1–V7 не изменяются.
 
 ### MarketPrice
 `id`, `instrument`, `priceDate` (LocalDate), `price`, `currency`, `source`.
@@ -96,11 +110,11 @@ com.evinfraspace.CapitalTracker
 
 ## 5. Принятые упрощения
 
-- Один счёт = одна базовая валюта; мультивалютная конвертация не делается.
+- `baseCurrency` — валюта отчётности; cash/valuation по валютам без FX-конвертации (`FX_REQUIRED`).
 - Нет пользователей и авторизации.
 - Нет FIFO/налогового учёта по НК РФ.
 - Нет TWR/XIRR.
-- Нет внешних API брокеров и котировок.
+- T-Invest discovery — read-only; mapper → `OperationImportService` ещё не подключён. Нет адаптера СберИнвестиций.
 - Цены вводятся вручную через API.
 - Оценка на дату: конец календарного дня в настроенной зоне (`capital-tracker.time-zone`, по умолчанию `Europe/Helsinki`).
 - Период `(from, to]`: потоки после конца `from` и до конца `to` включительно.
@@ -111,19 +125,19 @@ com.evinfraspace.CapitalTracker
 
 ### Знаки денежного остатка (централизованы в `CashFlowRules`)
 
-| Тип | Δ cash |
+| Тип | Δ cash (в валюте операции) |
 |-----|--------|
 | DEPOSIT | `+amount` |
 | WITHDRAWAL | `-amount` |
-| BUY | `-(amount + fee)` |
-| SELL | `+(amount - fee)` |
+| BUY | `-(settlementAmount + fee)` |
+| SELL | `+(settlementAmount - fee)` |
 | DIVIDEND | `+(amount - fee)` |
 | COUPON | `+(amount - fee)` |
 | FEE | `-amount` |
 | TAX | `-amount` |
-| REDEMPTION | `+(amount - fee)` |
+| REDEMPTION | `+(settlementAmount - fee)` |
 
-`amount` и `fee` всегда ≥ 0.
+`amount`, `settlementAmount`, `accruedInterest` и `fee` всегда ≥ 0. Валюты не неттятся без FX.
 
 ### Позиция
 
@@ -152,13 +166,20 @@ Hibernate JDBC batching уменьшает round-trips при `saveAll` (не о
 
 Остаётся после discovery-адаптера T-Invest: утверждение stable `sourceOperationId`,
 маппинг в `NormalizedImportBatch`, вызов универсального preview и ручной confirm.
-См. `docs/tinvest/`.
+Discovery **не** вызывает `OperationImportService`. См. `docs/tinvest/`, `docs/domain/trade-settlement.md`.
 
 ### Стоимость на дату
 
 ```text
-value(D) = cash(D) + Σ quantity(i, D) × lastPrice(i, ≤ D)
+value(D) = reporting cash(D) + Σ reporting-currency quantity × lastPrice
 ```
+
+Per-currency buckets; при чужих валютах — `FX_REQUIRED`, `totalValue = null`.
+Aggregate change/history → `409 FX_CONVERSION_REQUIRED`, если valuation неполна **или** в периоде есть
+cash-операции не в reporting currency (нулевой иностранный net balance недостаточен).
+См. `docs/domain/multicurrency-ledger.md`. `PositionValueDto` содержит `currency`.
+Monetary fields нормализуются до расчёта amount/settlement (`OperationMonetaryNormalizer`).
+Import preview хранит полный нормализованный результат; preview ≡ confirm по денежным полям.
 
 Репозиторий цен возвращает одну запись (`findFirst…OrderByPriceDateDesc`), не весь список.
 Нет подходящей цены → доменная ошибка (не ноль).
@@ -185,7 +206,8 @@ residualMarketAndTradingResult =
 | Ситуация | Код | HTTP |
 |----------|-----|------|
 | Противоречивый amount / недопустимый fee / форма | `INCONSISTENT_OPERATION_AMOUNT`, `INVALID_OPERATION_FEE`, … | 400 |
-| Отрицательный cash / позиция / таймлайн | `INSUFFICIENT_CASH`, `INSUFFICIENT_POSITION`, `PORTFOLIO_TIMELINE_VIOLATION` | 409 |
+| Отрицательный cash / позиция / таймлайн | `INSUFFICIENT_CASH` (с валютой), `INSUFFICIENT_POSITION`, `PORTFOLIO_TIMELINE_VIOLATION` | 409 |
+| Нужен FX для агрегата | `FX_CONVERSION_REQUIRED` | 409 |
 | Дубликат цены на дату | `MARKET_PRICE_EXISTS` | 409 |
 
 ## 7. Критерии готовности
@@ -198,5 +220,9 @@ residualMarketAndTradingResult =
 - [x] Второй сценарий с комиссией/доходом/выводом.
 - [x] Инварианты: amount, fee, cash, timeline, market price uniqueness.
 - [x] Универсальный импорт: preview не пишет операции; confirm атомарный и идемпотентный.
+- [x] Мультивалютный cash ledger + settlement/НКД (V8); value `COMPLETE`/`FX_REQUIRED`; duplicate-fee protection.
+- [x] FX safety для change/history: запрет агрегации при иностранных cash-операциях периода (`PortfolioFxPolicy`); monetary normalization до amount/settlement.
+- [ ] FX-конвертация (курсы) для aggregate change/history.
+- [ ] T-Invest discovery → `NormalizedImportBatch` mapper (discovery не вызывает import service).
 - [x] `.\mvnw.cmd clean test` успешен (при доступном Docker).
 - [x] README и Postman описывают запуск и сценарий.

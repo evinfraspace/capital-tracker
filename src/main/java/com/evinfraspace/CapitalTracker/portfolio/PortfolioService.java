@@ -90,7 +90,9 @@ public class PortfolioService {
 				instruments,
 				prices
 		);
+		PortfolioFxPolicy.requireAggregateValuationAvailable(start, end);
 		List<PortfolioOperation> periodOperations = filterPeriod(allOperations, fromInclusive, toInclusive);
+		PortfolioFxPolicy.requireReportingCurrencyOperations(account.getBaseCurrency(), periodOperations);
 		return changeCalculator.calculate(start, end, periodOperations);
 	}
 
@@ -111,6 +113,15 @@ public class PortfolioService {
 	/**
 	 * Single coherent period evaluation for the dashboard: history points, period change metrics,
 	 * and end-date positions without separate value/change/history recalculations.
+	 *
+	 * <p>Aggregate change/history require:
+	 * <ul>
+	 *   <li>every valuation in the period to be {@link PortfolioValuationStatus#COMPLETE};</li>
+	 *   <li>every cash-affecting operation in the period to use the reporting currency
+	 *       (zero foreign net balance is not enough — see {@link PortfolioFxPolicy}).</li>
+	 * </ul>
+	 * Otherwise throws {@code FX_CONVERSION_REQUIRED}. Callers that need multicurrency balances
+	 * should use {@link #value} instead.
 	 */
 	@Transactional(readOnly = true)
 	public PortfolioPeriodEvaluation evaluatePeriod(
@@ -151,6 +162,11 @@ public class PortfolioService {
 		);
 
 		Instant fromExclusive = startAsOf;
+		Instant toInclusive = evaluationClock.endOfDay(to);
+		List<PortfolioOperation> fullPeriodOperations = filterPeriod(allOperations, fromExclusive, toInclusive);
+		PortfolioFxPolicy.requireAggregateValuationAvailable(startValue);
+		PortfolioFxPolicy.requireReportingCurrencyOperations(account.getBaseCurrency(), fullPeriodOperations);
+
 		List<PortfolioHistoryPoint> points = new ArrayList<>(dates.size());
 		PortfolioValueResponse endValue = startValue;
 
@@ -165,6 +181,7 @@ public class PortfolioService {
 					instruments,
 					prices
 			);
+			PortfolioFxPolicy.requireAggregateValuationAvailable(startValue, pointValue);
 			List<PortfolioOperation> periodOperations = filterPeriod(allOperations, fromExclusive, asOf);
 			PortfolioChangeResponse pointChange = changeCalculator.calculate(startValue, pointValue, periodOperations);
 
@@ -182,8 +199,7 @@ public class PortfolioService {
 			endValue = pointValue;
 		}
 
-		Instant toInclusive = evaluationClock.endOfDay(to);
-		List<PortfolioOperation> fullPeriodOperations = filterPeriod(allOperations, fromExclusive, toInclusive);
+		PortfolioFxPolicy.requireAggregateValuationAvailable(startValue, endValue);
 		PortfolioChangeResponse change = changeCalculator.calculate(startValue, endValue, fullPeriodOperations);
 
 		PortfolioHistoryResponse history = new PortfolioHistoryResponse(
@@ -196,6 +212,14 @@ public class PortfolioService {
 		);
 
 		return new PortfolioPeriodEvaluation(change, endValue, history);
+	}
+
+	/**
+	 * End-of-period value plus optional FX warning for the dashboard when aggregates are unavailable.
+	 */
+	@Transactional(readOnly = true)
+	public PortfolioValueResponse valueAt(UUID accountId, LocalDate date) {
+		return value(accountId, date);
 	}
 
 	private static List<PortfolioOperation> filterPeriod(

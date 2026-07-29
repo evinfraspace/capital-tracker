@@ -26,6 +26,9 @@ import jakarta.validation.constraints.Size;
  *
  * <p>{@code sourceOrder} is required ({@code @NotNull}, {@code @Min(0)}); {@code 0} is allowed
  * and duplicates are allowed — {@code sourceOperationId} is the final tie-breaker.
+ *
+ * <p>Optional {@code accruedInterest}, {@code settlementAmount}, {@code parentSourceOperationId}
+ * support bond settlement and parent/child fee linkage. Omitted fields keep backward compatibility.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ImportPreviewRequest(
@@ -50,7 +53,27 @@ public record ImportPreviewRequest(
 			@DecimalMin(value = "0", inclusive = false) BigDecimal amount,
 			@DecimalMin(value = "0", inclusive = true) BigDecimal fee,
 			@NotNull CurrencyCode currency,
-			@Size(max = 8192) String rawPayload
+			@Size(max = 8192) String rawPayload,
+			@DecimalMin(value = "0", inclusive = true) BigDecimal accruedInterest,
+			@DecimalMin(value = "0", inclusive = true) BigDecimal settlementAmount,
+			@Size(max = 128) String parentSourceOperationId
 	) {
+		/** Compatibility constructor without settlement / parent fields. */
+		public ImportOperationRequest(
+				String sourceOperationId,
+				Integer sourceOrder,
+				Instant occurredAt,
+				OperationType type,
+				UUID instrumentId,
+				BigDecimal quantity,
+				BigDecimal unitPrice,
+				BigDecimal amount,
+				BigDecimal fee,
+				CurrencyCode currency,
+				String rawPayload
+		) {
+			this(sourceOperationId, sourceOrder, occurredAt, type, instrumentId, quantity, unitPrice,
+					amount, fee, currency, rawPayload, null, null, null);
+		}
 	}
 }

@@ -1,7 +1,9 @@
 # T-Invest → CapitalTracker operation mapping (candidates)
 
 Классификатор `TInvestOperationClassifier` **только предлагает** соответствие.
-Он не создаёт `PortfolioOperation` и не вызывает universal import.
+Он не создаёт `PortfolioOperation` и не вызывает universal import / `OperationImportService`.
+Полноценный mapper (включая settlement/НКД, `parentSourceOperationId`, Variant B FEE) — будущая работа.
+Discovery must not call import preview/confirm.
 
 ## Mapping status
 

@@ -18,9 +18,12 @@ public record OperationResponse(
 		BigDecimal quantity,
 		BigDecimal unitPrice,
 		BigDecimal amount,
+		BigDecimal accruedInterest,
+		BigDecimal settlementAmount,
 		BigDecimal fee,
 		CurrencyCode currency,
 		String externalId,
+		String parentExternalId,
 		OperationSource source,
 		Instant createdAt
 ) {
@@ -34,9 +37,12 @@ public record OperationResponse(
 				operation.getQuantity(),
 				operation.getUnitPrice(),
 				operation.getAmount(),
+				operation.getAccruedInterest(),
+				operation.getSettlementAmount(),
 				operation.getFee(),
 				operation.getCurrency(),
 				operation.getExternalId(),
+				operation.getParentExternalId(),
 				operation.getSource(),
 				operation.getCreatedAt()
 		);

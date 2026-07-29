@@ -44,11 +44,13 @@
 			</label>
 			<label data-field="instrument">
 				Инструмент
-				<select th:field="*{instrumentId}">
+				<select th:field="*{instrumentId}" id="op-instrument">
 					<option value="">— нет —</option>
 					<option th:each="i : ${instruments}" th:value="${i.id()}"
-							th:text="${i.ticker() + ' — ' + i.name()}"></option>
+							th:attr="data-currency=${i.currency()}"
+							th:text="${i.ticker() + ' — ' + i.name() + ' (' + i.currency() + ')'}"></option>
 				</select>
+				<small id="instrument-currency-hint" class="muted"></small>
 			</label>
 			<label data-field="quantity">
 				Количество
@@ -66,6 +68,15 @@
 			<label data-field="fee">
 				Комиссия
 				<input type="number" th:field="*{fee}" step="0.01" min="0"/>
+			</label>
+			<label data-field="accruedInterest">
+				НКД (accrued interest)
+				<input type="number" th:field="*{accruedInterest}" step="0.01" min="0" id="op-accrued"/>
+			</label>
+			<label data-field="settlementPreview">
+				Settlement (вычисляется)
+				<input type="text" id="op-settlement-preview" readonly tabindex="-1"/>
+				<small class="muted">settlement = amount + НКД (для BUY/SELL/REDEMPTION)</small>
 			</label>
 			<label data-field="externalId">
 				External ID
@@ -88,16 +99,18 @@
 				<th>Инструмент</th>
 				<th>Количество</th>
 				<th>Цена</th>
-				<th>Сумма</th>
+				<th>Сумма сделки</th>
 				<th>Комиссия</th>
 				<th>Валюта</th>
+				<th>Детали</th>
 			</tr>
 			</thead>
 			<tbody>
 			<tr th:if="${operations.isEmpty()}">
-				<td colspan="11">Операций нет</td>
+				<td colspan="12">Операций нет</td>
 			</tr>
-			<tr th:each="op : ${operations}">
+			<th:block th:each="op : ${operations}">
+			<tr>
 				<td th:text="${op.occurredAtLocal()}"></td>
 				<td th:text="${op.type()}"></td>
 				<td th:text="${op.accountName()}"></td>
@@ -109,7 +122,36 @@
 				<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
 				<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
 				<td th:text="${op.currency()}"></td>
+				<td>
+					<details th:if="${op.showTradeSettlementDetails()}">
+						<summary>Settlement</summary>
+						<ul class="op-settlement muted">
+							<li>
+								Сумма сделки:
+								<span th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></span>
+							</li>
+							<li th:if="${op.hasAccruedInterest()}">
+								НКД:
+								<span th:replace="~{fragments :: money(${op.accruedInterest()}, ${op.currency()})}"></span>
+							</li>
+							<li>
+								Settlement:
+								<span th:replace="~{fragments :: money(${op.settlementAmount()}, ${op.currency()})}"></span>
+							</li>
+							<li>
+								Комиссия:
+								<span th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></span>
+							</li>
+							<li>
+								Cash delta:
+								<span th:replace="~{fragments :: money(${op.cashDelta()}, ${op.currency()})}"></span>
+							</li>
+						</ul>
+					</details>
+					<span th:unless="${op.showTradeSettlementDetails()}">—</span>
+				</td>
 			</tr>
+			</th:block>
 			</tbody>
 		</table>
 	</section>

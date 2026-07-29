@@ -27,10 +27,14 @@ import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
 import com.evinfraspace.CapitalTracker.config.CapitalTrackerProperties;
 import com.evinfraspace.CapitalTracker.instrument.Instrument;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentRepository;
+import com.evinfraspace.CapitalTracker.operation.NormalizedOperationMoney;
+import com.evinfraspace.CapitalTracker.operation.OperationMonetaryNormalizer;
 import com.evinfraspace.CapitalTracker.operation.OperationSource;
+import com.evinfraspace.CapitalTracker.operation.OperationType;
 import com.evinfraspace.CapitalTracker.operation.OperationValidator;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperationRepository;
+import com.evinfraspace.CapitalTracker.operation.PortfolioOperationService;
 import com.evinfraspace.CapitalTracker.operation.dto.CreateOperationRequest;
 import com.evinfraspace.CapitalTracker.operationimport.dto.ImportBatchResponse;
 import com.evinfraspace.CapitalTracker.operationimport.dto.OperationImportBatchSummary;
@@ -50,6 +54,13 @@ import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator.Time
  * occurredAt → sourceOrder (nulls last) → externalId (nulls last) → createdAt → id.
  * {@code sourceOrder} need not be unique; {@code sourceOperationId}/{@code externalId} is the
  * final stable tie-breaker.
+ *
+ * <p>Account {@code baseCurrency} is reporting currency only — import rows may use any supported
+ * currency. Instrument-linked types must match the instrument currency. Parent inline fee plus an
+ * equal child FEE is rejected as {@link ImportErrorCodes#DUPLICATE_FEE_REPRESENTATION}.
+ *
+ * <p>Successful monetary normalization writes the full {@link NormalizedOperationMoney} onto the
+ * import item so preview response and confirm share identical accounting fields.
  */
 @Service
 public class OperationImportService {
@@ -123,11 +134,12 @@ public class OperationImportService {
 		int rowNumber = 1;
 		for (NormalizedImportOperation op : operations) {
 			OperationImportItem item = buildItem(batch.getId(), rowNumber, op);
-			classifyRow(item, account, instruments, existingExternalIds, firstSeenRow);
+			classifyRow(item, account, instruments, existingExternalIds, firstSeenRow, op.settlementAmount());
 			items.add(item);
 			rowNumber++;
 		}
 
+		applyDuplicateFeeProtection(account.getId(), normalized.source(), items);
 		applyTimelineValidation(account.getId(), batch, items);
 		refreshBatchCounters(batch, items);
 		batchRepository.save(batch);
@@ -138,9 +150,6 @@ public class OperationImportService {
 	/**
 	 * Confirm a previously previewed batch. Re-validates under locks; does not trust preview state.
 	 * Already confirmed batches return the existing result (idempotent).
-	 *
-	 * <p>Candidates are built with the final {@code source}, {@code externalId}, {@code sourceOrder},
-	 * {@code createdAt}, and {@code id} before timeline validation, then persisted unchanged.
 	 */
 	@Transactional
 	public ImportBatchResponse confirm(UUID batchId) {
@@ -177,8 +186,11 @@ public class OperationImportService {
 			}
 			item.clearError();
 			item.setCreatedPortfolioOperationId(null);
+			// Confirm recomputes settlement; client consistency was checked at preview.
 			reclassifyStoredItem(item, account, instruments, existingExternalIds, firstSeenRow);
 		}
+
+		applyDuplicateFeeProtection(account.getId(), batch.getSource(), items);
 
 		List<OperationImportItem> newItems = items.stream()
 				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
@@ -298,7 +310,8 @@ public class OperationImportService {
 			BrokerAccount account,
 			Map<UUID, Instrument> instruments,
 			Set<String> existingExternalIds,
-			Map<String, Integer> firstSeenRow
+			Map<String, Integer> firstSeenRow,
+			BigDecimal clientSettlementAmount
 	) {
 		if (item.getSourceOperationId() == null || item.getSourceOperationId().isBlank()) {
 			item.markError(ImportItemStatus.INVALID, ImportErrorCodes.MISSING_SOURCE_OPERATION_ID,
@@ -330,18 +343,28 @@ public class OperationImportService {
 			return;
 		}
 
-		if (item.getCurrency() == null || item.getCurrency() != account.getBaseCurrency()) {
+		if (item.getCurrency() == null) {
 			item.markError(
 					ImportItemStatus.INVALID,
 					ImportErrorCodes.INVALID_CURRENCY,
-					"Operation currency " + item.getCurrency()
-							+ " does not match account base currency " + account.getBaseCurrency()
+					"Operation currency is required"
 			);
 			return;
 		}
 
+		String parentId = item.getParentExternalId();
+		if (parentId != null && parentId.equals(item.getSourceOperationId())) {
+			item.markError(
+					ImportItemStatus.INVALID,
+					ImportErrorCodes.INVALID_PARENT_REFERENCE,
+					"parentSourceOperationId must not equal sourceOperationId"
+			);
+			return;
+		}
+
+		Instrument instrument = null;
 		if (item.getInstrumentId() != null) {
-			Instrument instrument = instruments.get(item.getInstrumentId());
+			instrument = instruments.get(item.getInstrumentId());
 			if (instrument == null) {
 				item.markError(
 						ImportItemStatus.INVALID,
@@ -350,23 +373,35 @@ public class OperationImportService {
 				);
 				return;
 			}
-			if (instrument.getCurrency() != account.getBaseCurrency()) {
+		}
+
+		if (OperationValidator.requiresInstrument(item.getType())) {
+			if (instrument == null) {
 				item.markError(
 						ImportItemStatus.INVALID,
-						ImportErrorCodes.INVALID_CURRENCY,
-						"Instrument currency " + instrument.getCurrency()
-								+ " does not match account base currency " + account.getBaseCurrency()
+						ImportErrorCodes.INVALID_OPERATION,
+						"Instrument is required for operation type " + item.getType()
+				);
+				return;
+			}
+			if (item.getCurrency() != instrument.getCurrency()) {
+				item.markError(
+						ImportItemStatus.INVALID,
+						ImportErrorCodes.OPERATION_INSTRUMENT_CURRENCY_MISMATCH,
+						"Operation currency " + item.getCurrency()
+								+ " does not match instrument currency " + instrument.getCurrency()
 				);
 				return;
 			}
 		}
 
 		try {
-			CreateOperationRequest request = toCreateRequest(account.getId(), item);
+			CreateOperationRequest request = toCreateRequest(account.getId(), item, clientSettlementAmount);
 			OperationValidator.validate(request);
-			BigDecimal amount = OperationValidator.resolveAmount(request);
+			PortfolioOperationService.validateOperationCurrency(request, instrument);
+			NormalizedOperationMoney money = OperationMonetaryNormalizer.normalize(request);
 			item.setStatus(ImportItemStatus.NEW);
-			reflectResolvedAmount(item, amount);
+			item.applyNormalizedMoney(money);
 			item.clearError();
 		}
 		catch (DomainException ex) {
@@ -381,14 +416,123 @@ public class OperationImportService {
 			Set<String> existingExternalIds,
 			Map<String, Integer> firstSeenRow
 	) {
-		classifyRow(item, account, instruments, existingExternalIds, firstSeenRow);
+		classifyRow(item, account, instruments, existingExternalIds, firstSeenRow, null);
 	}
 
 	/**
-	 * Preview timeline check using the same production comparator and order fields that will be
-	 * stored on confirm (shared {@code createdAt}, real {@code source}/{@code externalId}/
-	 * {@code sourceOrder}). Does not use synthetic createdAt offsets.
+	 * Rejects simultaneous NEW parent trade with inline fee and equal child FEE for the same parent.
+	 * Adapter must choose either inline fee or standalone FEE — never both.
 	 */
+	private void applyDuplicateFeeProtection(
+			UUID accountId,
+			OperationSource source,
+			List<OperationImportItem> items
+	) {
+		Map<String, OperationImportItem> newBySourceId = items.stream()
+				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
+				.collect(Collectors.toMap(
+						OperationImportItem::getSourceOperationId,
+						Function.identity(),
+						(a, b) -> a,
+						LinkedHashMap::new
+				));
+
+		Map<String, PortfolioOperation> existingByExternalId = loadParentsReferencedByChildren(
+				accountId,
+				source,
+				items
+		);
+
+		for (OperationImportItem child : items) {
+			if (child.getStatus() != ImportItemStatus.NEW) {
+				continue;
+			}
+			if (child.getType() != OperationType.FEE) {
+				continue;
+			}
+			String parentId = child.getParentExternalId();
+			if (parentId == null || parentId.isBlank()) {
+				continue;
+			}
+
+			FeeParent parent = resolveFeeParent(parentId, newBySourceId, existingByExternalId);
+			if (parent == null) {
+				continue;
+			}
+			if (!isTradeParent(parent.type())) {
+				continue;
+			}
+			if (parent.fee() == null || parent.fee().signum() <= 0) {
+				continue;
+			}
+			if (child.getCurrency() != parent.currency()) {
+				continue;
+			}
+			BigDecimal childAmount = MoneyMath.money(child.getAmount());
+			BigDecimal parentFee = MoneyMath.money(parent.fee());
+			if (childAmount.compareTo(parentFee) != 0) {
+				continue;
+			}
+
+			String message = "Duplicate fee representation: parent "
+					+ parentId
+					+ " already has inline fee " + parentFee
+					+ " " + parent.currency()
+					+ "; child FEE amount matches. Adapter must choose inline fee OR standalone FEE.";
+			child.markError(ImportItemStatus.CONFLICT, ImportErrorCodes.DUPLICATE_FEE_REPRESENTATION, message);
+			OperationImportItem parentItem = newBySourceId.get(parentId);
+			if (parentItem != null && parentItem.getStatus() == ImportItemStatus.NEW) {
+				parentItem.markError(
+						ImportItemStatus.CONFLICT,
+						ImportErrorCodes.DUPLICATE_FEE_REPRESENTATION,
+						message
+				);
+			}
+		}
+	}
+
+	private Map<String, PortfolioOperation> loadParentsReferencedByChildren(
+			UUID accountId,
+			OperationSource source,
+			List<OperationImportItem> items
+	) {
+		Set<String> parentIds = items.stream()
+				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
+				.filter(i -> i.getType() == OperationType.FEE)
+				.map(OperationImportItem::getParentExternalId)
+				.filter(Objects::nonNull)
+				.filter(s -> !s.isBlank())
+				.collect(Collectors.toSet());
+		if (parentIds.isEmpty()) {
+			return Map.of();
+		}
+		return operationRepository.findByAccountIdAndSourceAndExternalIdIn(accountId, source, parentIds).stream()
+				.collect(Collectors.toMap(PortfolioOperation::getExternalId, Function.identity(), (a, b) -> a));
+	}
+
+	private static FeeParent resolveFeeParent(
+			String parentId,
+			Map<String, OperationImportItem> newBySourceId,
+			Map<String, PortfolioOperation> existingByExternalId
+	) {
+		OperationImportItem inBatch = newBySourceId.get(parentId);
+		if (inBatch != null) {
+			return new FeeParent(inBatch.getType(), inBatch.getFee(), inBatch.getCurrency());
+		}
+		PortfolioOperation existing = existingByExternalId.get(parentId);
+		if (existing != null) {
+			return new FeeParent(existing.getType(), existing.getFee(), existing.getCurrency());
+		}
+		return null;
+	}
+
+	private static boolean isTradeParent(OperationType type) {
+		return type == OperationType.BUY || type == OperationType.SELL || type == OperationType.REDEMPTION;
+	}
+
+	private record FeeParent(OperationType type, BigDecimal fee, com.evinfraspace.CapitalTracker.common.CurrencyCode currency) {
+	}
+
 	private void applyTimelineValidation(
 			UUID accountId,
 			OperationImportBatch batch,
@@ -429,11 +573,6 @@ public class OperationImportService {
 		attributeTimelineFailure(failure, byProvisionalId, provisional);
 	}
 
-	/**
-	 * Attributes a timeline failure to the import row that first caused the violation.
-	 * Uses {@link PortfolioTimelineValidator#TIMELINE_ORDER} (same as production replay),
-	 * not occurredAt alone — so equal timestamps still pick the correct {@code sourceOperationId}.
-	 */
 	private void attributeTimelineFailure(
 			TimelineFailure failure,
 			Map<UUID, OperationImportItem> byOperationId,
@@ -474,9 +613,6 @@ public class OperationImportService {
 		}
 	}
 
-	/**
-	 * Last provisional (import) operation that precedes {@code failing} in production timeline order.
-	 */
 	private static OperationImportItem findLastCandidateBefore(
 			List<PortfolioOperation> provisionalOps,
 			Map<UUID, OperationImportItem> byOperationId,
@@ -495,7 +631,8 @@ public class OperationImportService {
 
 	private static String buildCashMessage(TimelineFailure failure, boolean subsequentExisting) {
 		PortfolioOperation op = failure.failingOperation();
-		String base = "Insufficient cash at " + op.getOccurredAt()
+		String base = "Insufficient cash in " + failure.currency()
+				+ " at " + op.getOccurredAt()
 				+ ": required " + failure.required()
 				+ ", available " + failure.available()
 				+ ", operation type " + op.getType();
@@ -520,6 +657,11 @@ public class OperationImportService {
 
 	private OperationImportItem buildItem(UUID batchId, int rowNumber, NormalizedImportOperation op) {
 		String raw = truncateRaw(op.rawPayload());
+		String parent = blankToNull(op.parentSourceOperationId());
+		BigDecimal accrued = op.accruedInterest() == null ? BigDecimal.ZERO : op.accruedInterest();
+		BigDecimal settlement = op.settlementAmount() == null
+				? (op.amount() == null ? BigDecimal.ZERO : op.amount())
+				: op.settlementAmount();
 		return new OperationImportItem(
 				UUID.randomUUID(),
 				batchId,
@@ -532,11 +674,21 @@ public class OperationImportService {
 				op.quantity(),
 				op.unitPrice(),
 				op.amount(),
+				accrued,
+				settlement,
 				op.fee(),
 				op.currency(),
+				parent,
 				raw,
 				ImportItemStatus.INVALID
 		);
+	}
+
+	private static String blankToNull(String value) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		return value.trim();
 	}
 
 	private String truncateRaw(String rawPayload) {
@@ -610,7 +762,11 @@ public class OperationImportService {
 				.collect(Collectors.toCollection(HashSet::new));
 	}
 
-	private static CreateOperationRequest toCreateRequest(UUID accountId, OperationImportItem item) {
+	private static CreateOperationRequest toCreateRequest(
+			UUID accountId,
+			OperationImportItem item,
+			BigDecimal clientSettlementAmount
+	) {
 		return new CreateOperationRequest(
 				accountId,
 				item.getInstrumentId(),
@@ -622,12 +778,10 @@ public class OperationImportService {
 				item.getFee(),
 				item.getCurrency(),
 				item.getSourceOperationId(),
-				null
+				null,
+				item.getAccruedInterest(),
+				clientSettlementAmount
 		);
-	}
-
-	private static void reflectResolvedAmount(OperationImportItem item, BigDecimal amount) {
-		item.setAmount(amount);
 	}
 
 	private PortfolioOperation toPortfolioOperation(
@@ -637,11 +791,8 @@ public class OperationImportService {
 			OperationImportItem item,
 			Instant createdAt
 	) {
-		CreateOperationRequest request = toCreateRequest(accountId, item);
-		BigDecimal fee = item.getFee() == null ? MoneyMath.zeroMoney() : MoneyMath.money(item.getFee());
-		BigDecimal amount = OperationValidator.resolveAmount(request);
-		BigDecimal quantity = item.getQuantity() == null ? null : MoneyMath.quantity(item.getQuantity());
-		BigDecimal unitPrice = item.getUnitPrice() == null ? null : MoneyMath.price(item.getUnitPrice());
+		CreateOperationRequest request = toCreateRequest(accountId, item, null);
+		NormalizedOperationMoney money = OperationMonetaryNormalizer.normalize(request);
 		OperationSource source = batch.getSource();
 		UUID batchId = batch.getId();
 
@@ -651,12 +802,15 @@ public class OperationImportService {
 				item.getInstrumentId(),
 				item.getOccurredAt(),
 				item.getType(),
-				quantity,
-				unitPrice,
-				amount,
-				fee,
+				money.quantity(),
+				money.unitPrice(),
+				money.amount(),
+				money.accruedInterest(),
+				money.settlementAmount(),
+				money.fee(),
 				item.getCurrency(),
 				item.getSourceOperationId(),
+				item.getParentExternalId(),
 				source,
 				createdAt,
 				item.getSourceOrder(),
@@ -735,6 +889,10 @@ public class OperationImportService {
 		}
 		return switch (code) {
 			case "CURRENCY_MISMATCH" -> ImportErrorCodes.INVALID_CURRENCY;
+			case "OPERATION_INSTRUMENT_CURRENCY_MISMATCH" -> ImportErrorCodes.OPERATION_INSTRUMENT_CURRENCY_MISMATCH;
+			case "OPERATION_SETTLEMENT_AMOUNT_INCONSISTENT" -> ImportErrorCodes.OPERATION_SETTLEMENT_AMOUNT_INCONSISTENT;
+			case "OPERATION_ACCRUED_INTEREST_INVALID" -> ImportErrorCodes.OPERATION_ACCRUED_INTEREST_INVALID;
+			case "OPERATION_ACCRUED_INTEREST_NOT_ALLOWED" -> ImportErrorCodes.OPERATION_ACCRUED_INTEREST_NOT_ALLOWED;
 			case "INSUFFICIENT_CASH" -> ImportErrorCodes.INSUFFICIENT_CASH;
 			case "INSUFFICIENT_POSITION" -> ImportErrorCodes.INSUFFICIENT_POSITION;
 			case "PORTFOLIO_TIMELINE_VIOLATION" -> ImportErrorCodes.TIMELINE_VIOLATION;

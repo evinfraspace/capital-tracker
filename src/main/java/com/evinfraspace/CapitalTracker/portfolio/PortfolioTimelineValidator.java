@@ -3,6 +3,7 @@ package com.evinfraspace.CapitalTracker.portfolio;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,13 +13,16 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
+import com.evinfraspace.CapitalTracker.common.CurrencyCode;
 import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 
 /**
- * Replays the full account operation timeline and rejects any state where cash or a position
- * quantity would become negative. Used before persisting a new (possibly backdated) operation
- * or a batch of imported operations.
+ * Replays the full account operation timeline and rejects any state where cash in any currency
+ * or a position quantity would become negative. Used before persisting a new (possibly backdated)
+ * operation or a batch of imported operations.
+ *
+ * <p>Cash is tracked per {@link CurrencyCode}. A surplus in RUB never covers a shortfall in CNY.
  *
  * <p><b>Deterministic timeline order</b> (same for preview, confirm, repository history, and
  * portfolio calculations):
@@ -47,8 +51,8 @@ public class PortfolioTimelineValidator {
 			.thenComparing(PortfolioOperation::getId);
 
 	/**
-	 * Validates that inserting {@code candidate} into {@code existing} keeps cash ≥ 0 and every
-	 * instrument quantity ≥ 0 after each step of the merged, deterministically sorted timeline.
+	 * Validates that inserting {@code candidate} into {@code existing} keeps every currency cash ≥ 0
+	 * and every instrument quantity ≥ 0 after each step of the merged, deterministically sorted timeline.
 	 *
 	 * @param candidateId id of the operation being inserted (used to distinguish immediate vs
 	 *                    subsequent timeline violations)
@@ -73,16 +77,22 @@ public class PortfolioTimelineValidator {
 		List<PortfolioOperation> timeline = new ArrayList<>(mergedTimeline);
 		timeline.sort(TIMELINE_ORDER);
 
-		BigDecimal cash = BigDecimal.ZERO;
+		Map<CurrencyCode, BigDecimal> cashByCurrency = new EnumMap<>(CurrencyCode.class);
 		Map<UUID, BigDecimal> quantities = new LinkedHashMap<>();
 
 		for (PortfolioOperation operation : timeline) {
-			BigDecimal cashBefore = cash;
+			CurrencyCode currency = operation.getCurrency();
+			BigDecimal cashBefore = cashByCurrency.getOrDefault(currency, BigDecimal.ZERO);
 			BigDecimal cashDelta = CashFlowRules.cashDelta(operation);
-			cash = cash.add(cashDelta);
-			if (cash.signum() < 0) {
+			BigDecimal cashAfter = cashBefore.add(cashDelta);
+			if (cashAfter.signum() < 0) {
 				BigDecimal required = cashDelta.negate();
-				rejectCash(accountId, newOperationIds, operation, required, cashBefore);
+				rejectCash(accountId, newOperationIds, operation, currency, required, cashBefore);
+			}
+			if (cashAfter.signum() == 0) {
+				cashByCurrency.remove(currency);
+			} else {
+				cashByCurrency.put(currency, cashAfter);
 			}
 
 			UUID instrumentId = operation.getInstrumentId();
@@ -115,6 +125,7 @@ public class PortfolioTimelineValidator {
 			UUID accountId,
 			Set<UUID> newOperationIds,
 			PortfolioOperation failing,
+			CurrencyCode currency,
 			BigDecimal required,
 			BigDecimal available
 	) {
@@ -122,13 +133,20 @@ public class PortfolioTimelineValidator {
 			throw DomainExceptions.portfolioTimelineViolation(
 					accountId,
 					failing.getOccurredAt(),
-					"insufficient cash for subsequent operation " + failing.getId()
+					"insufficient cash in " + currency
+							+ " for subsequent operation " + failing.getId()
 							+ " (type " + failing.getType()
 							+ "): required " + required
 							+ ", available " + available
 			);
 		}
-		throw DomainExceptions.insufficientCash(accountId, required, available, failing.getOccurredAt());
+		throw DomainExceptions.insufficientCash(
+				accountId,
+				currency,
+				required,
+				available,
+				failing.getOccurredAt()
+		);
 	}
 
 	private static void rejectPosition(
@@ -167,21 +185,28 @@ public class PortfolioTimelineValidator {
 		List<PortfolioOperation> timeline = new ArrayList<>(sortedOrUnsortedTimeline);
 		timeline.sort(TIMELINE_ORDER);
 
-		BigDecimal cash = BigDecimal.ZERO;
+		Map<CurrencyCode, BigDecimal> cashByCurrency = new EnumMap<>(CurrencyCode.class);
 		Map<UUID, BigDecimal> quantities = new LinkedHashMap<>();
 
 		for (PortfolioOperation operation : timeline) {
-			BigDecimal cashBefore = cash;
+			CurrencyCode currency = operation.getCurrency();
+			BigDecimal cashBefore = cashByCurrency.getOrDefault(currency, BigDecimal.ZERO);
 			BigDecimal cashDelta = CashFlowRules.cashDelta(operation);
-			cash = cash.add(cashDelta);
-			if (cash.signum() < 0) {
+			BigDecimal cashAfter = cashBefore.add(cashDelta);
+			if (cashAfter.signum() < 0) {
 				return new TimelineFailure(
 						operation,
 						TimelineFailureKind.CASH,
 						cashDelta.negate(),
 						cashBefore,
-						null
+						null,
+						currency
 				);
+			}
+			if (cashAfter.signum() == 0) {
+				cashByCurrency.remove(currency);
+			} else {
+				cashByCurrency.put(currency, cashAfter);
 			}
 
 			UUID instrumentId = operation.getInstrumentId();
@@ -198,7 +223,8 @@ public class PortfolioTimelineValidator {
 						TimelineFailureKind.POSITION,
 						qtyDelta.negate(),
 						available,
-						instrumentId
+						instrumentId,
+						null
 				);
 			}
 			if (next.signum() == 0) {
@@ -220,7 +246,8 @@ public class PortfolioTimelineValidator {
 			TimelineFailureKind kind,
 			BigDecimal required,
 			BigDecimal available,
-			UUID instrumentId
+			UUID instrumentId,
+			CurrencyCode currency
 	) {
 		public TimelineFailure {
 			Objects.requireNonNull(failingOperation);

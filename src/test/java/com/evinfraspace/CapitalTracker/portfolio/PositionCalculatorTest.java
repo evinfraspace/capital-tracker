@@ -36,7 +36,7 @@ class PositionCalculatorTest {
 				op(OperationType.REDEMPTION, instrumentId, "500", "0", "2024-01-09T10:00:00Z")
 		);
 
-		BigDecimal cash = calculator.cashBalance(ops, Instant.parse("2024-01-09T23:59:59Z"));
+		BigDecimal cash = calculator.cashBalance(ops, Instant.parse("2024-01-09T23:59:59Z"), CurrencyCode.RUB);
 		// 100000 - 10000 + (2000-10) + 50 + 20 - 5 - 7 - 1000 + 500 = 91548
 		assertEquals(new BigDecimal("91548"), cash);
 	}
@@ -47,7 +47,7 @@ class PositionCalculatorTest {
 				op(OperationType.DEPOSIT, null, "100000", "0", "2024-01-01T10:00:00Z"),
 				opQty(OperationType.BUY, instrumentId, "10", "1000", "10000", "0", "2024-01-02T10:00:00Z")
 		);
-		BigDecimal cash = calculator.cashBalance(ops, Instant.parse("2024-01-02T23:59:59Z"));
+		BigDecimal cash = calculator.cashBalance(ops, Instant.parse("2024-01-02T23:59:59Z"), CurrencyCode.RUB);
 		BigDecimal qty = calculator.quantityAt(ops, instrumentId, Instant.parse("2024-01-02T23:59:59Z"));
 		assertEquals(new BigDecimal("90000"), cash);
 		assertEquals(0, new BigDecimal("10").compareTo(qty));
@@ -61,7 +61,7 @@ class PositionCalculatorTest {
 				op(OperationType.DEPOSIT, null, "100000", "0", "2024-01-01T10:00:00Z"),
 				opQty(OperationType.BUY, instrumentId, "10", "1000", "10000", "25", "2024-01-02T10:00:00Z")
 		);
-		BigDecimal cash = calculator.cashBalance(ops, Instant.parse("2024-01-02T23:59:59Z"));
+		BigDecimal cash = calculator.cashBalance(ops, Instant.parse("2024-01-02T23:59:59Z"), CurrencyCode.RUB);
 		BigDecimal qty = calculator.quantityAt(ops, instrumentId, Instant.parse("2024-01-02T23:59:59Z"));
 		assertEquals(new BigDecimal("89975"), cash);
 		assertEquals(new BigDecimal("99975"), cash.add(qty.multiply(new BigDecimal("1000"))));
@@ -87,6 +87,20 @@ class PositionCalculatorTest {
 		assertEquals(new BigDecimal("11000"), quantity.multiply(price));
 	}
 
+	@Test
+	void cashBalancesSeparatesRubAndCny() {
+		List<PortfolioOperation> ops = List.of(
+				opCurrency(OperationType.DEPOSIT, null, "100000", "0", CurrencyCode.RUB, "2024-01-01T10:00:00Z"),
+				opCurrency(OperationType.DEPOSIT, null, "500", "0", CurrencyCode.CNY, "2024-01-01T11:00:00Z"),
+				opCurrency(OperationType.COUPON, instrumentId, "50", "0", CurrencyCode.CNY, "2024-01-02T10:00:00Z")
+		);
+
+		var balances = calculator.cashBalances(ops, Instant.parse("2024-01-02T23:59:59Z"));
+		assertEquals(2, balances.size());
+		assertEquals(0, new BigDecimal("100000").compareTo(balances.get(CurrencyCode.RUB)));
+		assertEquals(0, new BigDecimal("550").compareTo(balances.get(CurrencyCode.CNY)));
+	}
+
 	private PortfolioOperation op(
 			OperationType type,
 			UUID instrumentId,
@@ -106,6 +120,30 @@ class PositionCalculatorTest {
 			String fee,
 			String occurredAt
 	) {
+		return opCurrency(type, instrumentId, quantity, unitPrice, amount, fee, CurrencyCode.RUB, occurredAt);
+	}
+
+	private PortfolioOperation opCurrency(
+			OperationType type,
+			UUID instrumentId,
+			String amount,
+			String fee,
+			CurrencyCode currency,
+			String occurredAt
+	) {
+		return opCurrency(type, instrumentId, null, null, amount, fee, currency, occurredAt);
+	}
+
+	private PortfolioOperation opCurrency(
+			OperationType type,
+			UUID instrumentId,
+			String quantity,
+			String unitPrice,
+			String amount,
+			String fee,
+			CurrencyCode currency,
+			String occurredAt
+	) {
 		return new PortfolioOperation(
 				UUID.randomUUID(),
 				accountId,
@@ -115,11 +153,16 @@ class PositionCalculatorTest {
 				quantity == null ? null : new BigDecimal(quantity),
 				unitPrice == null ? null : new BigDecimal(unitPrice),
 				new BigDecimal(amount),
+				BigDecimal.ZERO,
+				new BigDecimal(amount),
 				new BigDecimal(fee),
-				CurrencyCode.RUB,
+				currency,
+				null,
 				null,
 				OperationSource.MANUAL,
-				Instant.parse(occurredAt)
+				Instant.parse(occurredAt),
+				null,
+				null
 		);
 	}
 }

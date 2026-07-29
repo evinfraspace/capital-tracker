@@ -8,26 +8,46 @@ import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 /**
  * Single source of truth for cash-flow signs of portfolio operations.
  *
- * <p>{@code amount} and {@code fee} are always non-negative. For BUY/SELL, {@code amount} is the
- * trade notional ({@code quantity × unitPrice}); {@code fee} is applied separately.
- * Only DEPOSIT/WITHDRAWAL are external capital flows. Margin / negative cash is out of MVP scope.
+ * <p>Monetary magnitudes ({@code amount}, {@code settlementAmount}, {@code fee},
+ * {@code accruedInterest}) are always non-negative. Direction is given by {@link OperationType}.
+ *
+ * <p>For BUY/SELL/REDEMPTION, cash uses {@code settlementAmount} (notional + accrued interest),
+ * not {@code amount} alone:
+ * <ul>
+ *   <li>BUY → {@code −settlementAmount − fee}</li>
+ *   <li>SELL / REDEMPTION → {@code +settlementAmount − fee}</li>
+ * </ul>
+ *
+ * <p>Each operation affects cash only in its own {@link com.evinfraspace.CapitalTracker.common.CurrencyCode};
+ * currencies are never netted against each other without FX.
+ *
+ * <p>Only DEPOSIT/WITHDRAWAL are external capital flows. Margin / negative cash is out of MVP scope.
  */
 public final class CashFlowRules {
 
 	private CashFlowRules() {
 	}
 
+	/**
+	 * Cash delta in the operation's currency, using settlement amount for trade types.
+	 */
 	public static BigDecimal cashDelta(PortfolioOperation operation) {
-		return cashDelta(operation.getType(), operation.getAmount(), operation.getFee());
+		return cashDelta(operation.getType(), operation.getSettlementAmount(), operation.getFee());
 	}
 
-	public static BigDecimal cashDelta(OperationType type, BigDecimal amount, BigDecimal fee) {
+	/**
+	 * Cash delta from settlement (or plain amount for non-trade types) and fee.
+	 * The second argument is the settlement amount for BUY/SELL/REDEMPTION and the operation
+	 * amount for all other types.
+	 */
+	public static BigDecimal cashDelta(OperationType type, BigDecimal settlementOrAmount, BigDecimal fee) {
+		BigDecimal principal = settlementOrAmount == null ? BigDecimal.ZERO : settlementOrAmount;
 		BigDecimal safeFee = fee == null ? BigDecimal.ZERO : fee;
 		return switch (type) {
-			case DEPOSIT -> amount;
-			case WITHDRAWAL, FEE, TAX -> amount.negate();
-			case BUY -> amount.add(safeFee).negate();
-			case SELL, DIVIDEND, COUPON, REDEMPTION -> amount.subtract(safeFee);
+			case DEPOSIT -> principal;
+			case WITHDRAWAL, FEE, TAX -> principal.negate();
+			case BUY -> principal.add(safeFee).negate();
+			case SELL, DIVIDEND, COUPON, REDEMPTION -> principal.subtract(safeFee);
 		};
 	}
 
@@ -52,5 +72,15 @@ public final class CashFlowRules {
 
 	public static boolean isExternalWithdrawal(OperationType type) {
 		return type == OperationType.WITHDRAWAL;
+	}
+
+	/**
+	 * Whether the operation type updates the cash ledger in its own currency.
+	 * Kept in sync with {@link #cashDelta(OperationType, BigDecimal, BigDecimal)}.
+	 */
+	public static boolean affectsCash(OperationType type) {
+		return switch (type) {
+			case DEPOSIT, WITHDRAWAL, BUY, SELL, DIVIDEND, COUPON, FEE, TAX, REDEMPTION -> true;
+		};
 	}
 }

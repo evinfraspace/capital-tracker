@@ -8,7 +8,7 @@
 * поле сохраняется как `apiOperationId` (диагностика);
 * **не** является `sourceOperationId` для импорта;
 * **не** участвует в unique `(account_id, source, external_id)` портфеля;
-* **не** вызывается `OperationImportService.preview` / confirm;
+* **не** вызывается `OperationImportService.preview` / confirm (и не должен вызываться из discovery до отдельного mapper);
 * provisional fingerprint **не** используется для автоматической дедупликации.
 
 ## Provisional fingerprint

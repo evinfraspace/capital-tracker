@@ -17,6 +17,7 @@ import com.evinfraspace.CapitalTracker.account.BrokerAccountRepository;
 import com.evinfraspace.CapitalTracker.instrument.Instrument;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentRepository;
 import com.evinfraspace.CapitalTracker.operation.dto.OperationResponse;
+import com.evinfraspace.CapitalTracker.portfolio.CashFlowRules;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PositionValueDto;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioValueResponse;
 
@@ -73,7 +74,10 @@ public class PortfolioUiMapper {
 					op.quantity(),
 					op.unitPrice(),
 					op.amount(),
+					op.accruedInterest(),
+					op.settlementAmount(),
 					op.fee(),
+					CashFlowRules.cashDelta(op.type(), op.settlementAmount(), op.fee()),
 					op.currency(),
 					op.externalId(),
 					op.source()
@@ -104,7 +108,9 @@ public class PortfolioUiMapper {
 					position.marketPrice(),
 					position.marketPriceDate(),
 					position.marketValue(),
-					endValue.currency()
+					position.currency() != null
+							? position.currency()
+							: (instrument != null ? instrument.getCurrency() : endValue.reportingCurrency())
 			));
 		}
 		return List.copyOf(views);

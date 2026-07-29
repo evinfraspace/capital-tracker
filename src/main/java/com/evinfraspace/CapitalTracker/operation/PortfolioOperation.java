@@ -13,6 +13,16 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+/**
+ * Ledger entry for a broker account.
+ *
+ * <p>For BUY/SELL, {@code amount} is the trade notional ({@code quantity × unitPrice}).
+ * {@code accruedInterest} (НКД) is added to form {@code settlementAmount}. Cash impact uses
+ * settlement, not notional alone: BUY {@code −settlement − fee}, SELL {@code +settlement − fee}.
+ *
+ * <p>{@code parentExternalId} links a child operation (typically FEE) to a parent within the same
+ * account+source namespace for duplicate-fee detection. It is not a T-Invest API parent id.
+ */
 @Entity
 @Table(name = "portfolio_operation")
 public class PortfolioOperation {
@@ -42,6 +52,12 @@ public class PortfolioOperation {
 	@Column(nullable = false, precision = 28, scale = 8)
 	private BigDecimal amount;
 
+	@Column(name = "accrued_interest", nullable = false, precision = 28, scale = 8)
+	private BigDecimal accruedInterest;
+
+	@Column(name = "settlement_amount", nullable = false, precision = 28, scale = 8)
+	private BigDecimal settlementAmount;
+
 	@Column(nullable = false, precision = 28, scale = 8)
 	private BigDecimal fee;
 
@@ -51,6 +67,13 @@ public class PortfolioOperation {
 
 	@Column(name = "external_id", length = 128)
 	private String externalId;
+
+	/**
+	 * Parent source operation id within the same account+source (import linkage).
+	 * Stored as {@code parent_external_id}.
+	 */
+	@Column(name = "parent_external_id", length = 128)
+	private String parentExternalId;
 
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 64)
@@ -72,6 +95,9 @@ public class PortfolioOperation {
 	protected PortfolioOperation() {
 	}
 
+	/**
+	 * Manual / legacy constructor: accrued interest = 0, settlement = amount, no parent.
+	 */
 	public PortfolioOperation(
 			UUID id,
 			UUID accountId,
@@ -87,10 +113,13 @@ public class PortfolioOperation {
 			OperationSource source,
 			Instant createdAt
 	) {
-		this(id, accountId, instrumentId, occurredAt, type, quantity, unitPrice, amount, fee, currency,
-				externalId, source, createdAt, null, null);
+		this(id, accountId, instrumentId, occurredAt, type, quantity, unitPrice, amount,
+				BigDecimal.ZERO, amount, fee, currency, externalId, null, source, createdAt, null, null);
 	}
 
+	/**
+	 * Import constructor without settlement fields: accrued interest = 0, settlement = amount.
+	 */
 	public PortfolioOperation(
 			UUID id,
 			UUID accountId,
@@ -108,6 +137,31 @@ public class PortfolioOperation {
 			Integer sourceOrder,
 			UUID importBatchId
 	) {
+		this(id, accountId, instrumentId, occurredAt, type, quantity, unitPrice, amount,
+				BigDecimal.ZERO, amount, fee, currency, externalId, null, source, createdAt,
+				sourceOrder, importBatchId);
+	}
+
+	public PortfolioOperation(
+			UUID id,
+			UUID accountId,
+			UUID instrumentId,
+			Instant occurredAt,
+			OperationType type,
+			BigDecimal quantity,
+			BigDecimal unitPrice,
+			BigDecimal amount,
+			BigDecimal accruedInterest,
+			BigDecimal settlementAmount,
+			BigDecimal fee,
+			CurrencyCode currency,
+			String externalId,
+			String parentExternalId,
+			OperationSource source,
+			Instant createdAt,
+			Integer sourceOrder,
+			UUID importBatchId
+	) {
 		this.id = id;
 		this.accountId = accountId;
 		this.instrumentId = instrumentId;
@@ -116,9 +170,12 @@ public class PortfolioOperation {
 		this.quantity = quantity;
 		this.unitPrice = unitPrice;
 		this.amount = amount;
+		this.accruedInterest = accruedInterest == null ? BigDecimal.ZERO : accruedInterest;
+		this.settlementAmount = settlementAmount;
 		this.fee = fee;
 		this.currency = currency;
 		this.externalId = externalId;
+		this.parentExternalId = parentExternalId;
 		this.source = source;
 		this.createdAt = createdAt;
 		this.sourceOrder = sourceOrder;
@@ -157,6 +214,14 @@ public class PortfolioOperation {
 		return amount;
 	}
 
+	public BigDecimal getAccruedInterest() {
+		return accruedInterest;
+	}
+
+	public BigDecimal getSettlementAmount() {
+		return settlementAmount;
+	}
+
 	public BigDecimal getFee() {
 		return fee;
 	}
@@ -167,6 +232,10 @@ public class PortfolioOperation {
 
 	public String getExternalId() {
 		return externalId;
+	}
+
+	public String getParentExternalId() {
+		return parentExternalId;
 	}
 
 	public OperationSource getSource() {

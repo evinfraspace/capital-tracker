@@ -12,6 +12,13 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+/**
+ * Broker investment account.
+ *
+ * <p>{@code baseCurrency} is the <b>reporting currency</b> of the account — the currency in which
+ * the user wants to see a future FX-converted total valuation. It does <b>not</b> restrict which
+ * currencies may appear in operations, cash balances, or instruments on the account.
+ */
 @Entity
 @Table(name = "broker_account")
 public class BrokerAccount {

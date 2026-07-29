@@ -2,6 +2,7 @@
 
 Исследовательский адаптер CapitalTracker к [T-Invest API](https://developer.tbank.ru/invest/intro/intro).
 На этом этапе **не** создаются `PortfolioOperation`, `OperationImportBatch`, не вызывается `OperationImportService.preview/confirm`.
+Discovery остаётся evidence-only; **mapper** discovery → `NormalizedImportBatch` — будущая работа (не вызывать import service из discovery).
 
 ## Evidence model (harden)
 
@@ -162,6 +163,7 @@ Live smoke:
 1. Реальные multi-trade / child / tax refund / currency mismatch / card / penalty примеры
 2. Частота смены `apiOperationId`
 3. Утверждение production `sourceOperationId`
-4. Mapping → `NormalizedImportBatch` + preview + confirm
+4. Mapping → `NormalizedImportBatch` + preview + confirm (отдельный mapper; discovery по-прежнему не вызывает `OperationImportService`)
+5. Settlement/НКД и Variant B (standalone FEE) при маппинге — см. `docs/domain/trade-settlement.md`
 
 SDK: `ru.tinkoff.piapi:java-sdk-core:1.49.3`.

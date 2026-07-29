@@ -20,6 +20,7 @@ import com.evinfraspace.CapitalTracker.portfolio.HistoryInterval;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioHistoryDateGenerator;
 import com.evinfraspace.CapitalTracker.portfolio.PortfolioService;
 import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioPeriodEvaluation;
+import com.evinfraspace.CapitalTracker.portfolio.dto.PortfolioValueResponse;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -90,12 +91,37 @@ public class DashboardController {
 			model.addAttribute("recentOperations", uiMapper.toOperationViews(recentOperations));
 			model.addAttribute("currency", evaluation.change().currency());
 			model.addAttribute("historyInterval", interval);
+			model.addAttribute("fxRequired", false);
+			model.addAttribute("valuationStatus", evaluation.endValue().valuationStatus());
+			model.addAttribute("currencyBuckets", evaluation.endValue().currencyBuckets());
 		}
 		catch (DomainException ex) {
-			model.addAttribute("errorMessage", ex.getMessage());
-			model.addAttribute("errorCode", ex.getCode());
-			model.addAttribute("history", null);
-			model.addAttribute("chartJson", "null");
+			if ("FX_CONVERSION_REQUIRED".equals(ex.getCode())) {
+				PortfolioValueResponse endValue = portfolioService.value(accountId, to);
+				List<OperationResponse> recentOperations = operationService.search(accountId, null, null, null)
+						.stream()
+						.limit(RECENT_OPERATIONS_LIMIT)
+						.toList();
+				model.addAttribute("fxRequired", true);
+				model.addAttribute("fxWarning", "Для общей оценки и графика нужны валютные курсы");
+				model.addAttribute("endValue", endValue);
+				model.addAttribute("positions", uiMapper.toPositionViews(endValue));
+				model.addAttribute("currencyBuckets", endValue.currencyBuckets());
+				model.addAttribute("valuationStatus", endValue.valuationStatus());
+				model.addAttribute("currency", endValue.reportingCurrency());
+				model.addAttribute("recentOperations", uiMapper.toOperationViews(recentOperations));
+				model.addAttribute("change", null);
+				model.addAttribute("history", null);
+				model.addAttribute("chartJson", "null");
+				model.addAttribute("errorCode", ex.getCode());
+			}
+			else {
+				model.addAttribute("errorMessage", ex.getMessage());
+				model.addAttribute("errorCode", ex.getCode());
+				model.addAttribute("history", null);
+				model.addAttribute("chartJson", "null");
+				model.addAttribute("fxRequired", false);
+			}
 		}
 		return "dashboard";
 	}

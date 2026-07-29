@@ -14,10 +14,14 @@ import com.evinfraspace.CapitalTracker.operation.dto.CreateOperationRequest;
  *
  * <p>{@code amount} meaning:
  * <ul>
- *   <li>{@code BUY}/{@code SELL}: trade notional = {@code quantity × unitPrice} (computed by server;
- *       fee is separate)</li>
+ *   <li>{@code BUY}/{@code SELL}: trade notional = {@code quantity × unitPrice} (computed by server
+ *       from already-normalized quantity and unitPrice; fee is separate)</li>
  *   <li>other types: absolute monetary magnitude of the operation (always ≥ 0)</li>
  * </ul>
+ *
+ * <p>{@code accruedInterest} (НКД) is allowed only for BUY/SELL/REDEMPTION (default 0).
+ * {@code settlementAmount} = {@code amount + accruedInterest} for those types; equals {@code amount}
+ * otherwise. Cash flow uses settlement, not notional alone.
  *
  * <p>{@code fee} is allowed only for {@code BUY}, {@code SELL}, {@code DIVIDEND}, {@code COUPON},
  * {@code REDEMPTION}. For {@code DEPOSIT}/{@code WITHDRAWAL}/{@code FEE}/{@code TAX} fee must be
@@ -45,6 +49,12 @@ public final class OperationValidator {
 			OperationType.SELL
 	);
 
+	private static final Set<OperationType> ACCRUED_INTEREST_ALLOWED = EnumSet.of(
+			OperationType.BUY,
+			OperationType.SELL,
+			OperationType.REDEMPTION
+	);
+
 	private static final Set<OperationType> FEE_ALLOWED = EnumSet.of(
 			OperationType.BUY,
 			OperationType.SELL,
@@ -60,6 +70,7 @@ public final class OperationValidator {
 		OperationType type = request.type();
 		requireNonNegativeFee(request.fee());
 		validateFeeAllowed(type, request.fee());
+		validateAccruedInterest(type, request.accruedInterest());
 
 		if (INSTRUMENT_REQUIRED.contains(type) && request.instrumentId() == null) {
 			throw DomainExceptions.badRequest(
@@ -92,27 +103,61 @@ public final class OperationValidator {
 			}
 		}
 
+		NormalizedOperationMoney money = OperationMonetaryNormalizer.normalize(request);
+
 		if (TRADE_AMOUNT_DERIVED.contains(type)) {
-			BigDecimal expected = MoneyMath.multiplyMoney(request.quantity(), request.unitPrice());
 			if (request.amount() != null) {
 				BigDecimal provided = MoneyMath.money(request.amount());
-				if (provided.compareTo(expected) != 0) {
-					throw DomainExceptions.inconsistentOperationAmount(provided, expected);
+				if (provided.compareTo(money.amount()) != 0) {
+					throw DomainExceptions.inconsistentOperationAmount(provided, money.amount());
 				}
 			}
 		} else {
 			requirePositiveAmount(request.amount());
 		}
+
+		if (request.settlementAmount() != null) {
+			BigDecimal provided = MoneyMath.money(request.settlementAmount());
+			if (provided.compareTo(money.settlementAmount()) != 0) {
+				throw DomainExceptions.badRequest(
+						"OPERATION_SETTLEMENT_AMOUNT_INCONSISTENT",
+						"Provided settlementAmount " + provided
+								+ " does not match expected " + money.settlementAmount()
+								+ "; quantity=" + money.quantity()
+								+ ", unitPrice=" + money.unitPrice()
+								+ ", accruedInterest=" + money.accruedInterest()
+				);
+			}
+		}
 	}
 
 	/**
-	 * Resolves the amount stored for the operation. For BUY/SELL always returns quantity × unitPrice.
+	 * Resolves the amount stored for the operation from normalized quantity/unitPrice (BUY/SELL)
+	 * or normalized amount (other types).
 	 */
 	public static BigDecimal resolveAmount(CreateOperationRequest request) {
-		if (TRADE_AMOUNT_DERIVED.contains(request.type())) {
-			return MoneyMath.multiplyMoney(request.quantity(), request.unitPrice());
+		return OperationMonetaryNormalizer.normalize(request).amount();
+	}
+
+	public static BigDecimal resolveAccruedInterest(CreateOperationRequest request) {
+		return OperationMonetaryNormalizer.normalize(request).accruedInterest();
+	}
+
+	public static BigDecimal resolveSettlementAmount(CreateOperationRequest request) {
+		return OperationMonetaryNormalizer.normalize(request).settlementAmount();
+	}
+
+	public static BigDecimal resolveSettlementAmount(
+			OperationType type,
+			BigDecimal amount,
+			BigDecimal accruedInterest
+	) {
+		BigDecimal safeAmount = amount == null ? MoneyMath.zeroMoney() : MoneyMath.money(amount);
+		BigDecimal safeAccrued = accruedInterest == null ? MoneyMath.zeroMoney() : MoneyMath.money(accruedInterest);
+		if (ACCRUED_INTEREST_ALLOWED.contains(type)) {
+			return MoneyMath.money(safeAmount.add(safeAccrued));
 		}
-		return MoneyMath.money(request.amount());
+		return safeAmount;
 	}
 
 	public static boolean requiresInstrument(OperationType type) {
@@ -127,8 +172,30 @@ public final class OperationValidator {
 		return FEE_ALLOWED.contains(type);
 	}
 
+	public static boolean allowsAccruedInterest(OperationType type) {
+		return ACCRUED_INTEREST_ALLOWED.contains(type);
+	}
+
 	public static UUID requireInstrumentId(CreateOperationRequest request) {
 		return request.instrumentId();
+	}
+
+	private static void validateAccruedInterest(OperationType type, BigDecimal accruedInterest) {
+		if (accruedInterest == null) {
+			return;
+		}
+		if (accruedInterest.signum() < 0) {
+			throw DomainExceptions.badRequest(
+					"OPERATION_ACCRUED_INTEREST_INVALID",
+					"Accrued interest cannot be negative"
+			);
+		}
+		if (accruedInterest.signum() > 0 && !ACCRUED_INTEREST_ALLOWED.contains(type)) {
+			throw DomainExceptions.badRequest(
+					"OPERATION_ACCRUED_INTEREST_NOT_ALLOWED",
+					"Accrued interest is not allowed for operation type " + type
+			);
+		}
 	}
 
 	private static void validateFeeAllowed(OperationType type, BigDecimal fee) {

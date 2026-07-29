@@ -29,6 +29,7 @@ public class OperationForm {
 	private BigDecimal unitPrice;
 	private BigDecimal amount;
 	private BigDecimal fee;
+	private BigDecimal accruedInterest;
 	@NotNull
 	private CurrencyCode currency;
 	@Size(max = 128)
@@ -46,7 +47,9 @@ public class OperationForm {
 				fee,
 				currency,
 				blankToNull(externalId),
-				OperationSource.MANUAL
+				OperationSource.MANUAL,
+				accruedInterest,
+				null
 		);
 	}
 
@@ -119,6 +122,14 @@ public class OperationForm {
 
 	public void setFee(BigDecimal fee) {
 		this.fee = fee;
+	}
+
+	public BigDecimal getAccruedInterest() {
+		return accruedInterest;
+	}
+
+	public void setAccruedInterest(BigDecimal accruedInterest) {
+		this.accruedInterest = accruedInterest;
 	}
 
 	public CurrencyCode getCurrency() {

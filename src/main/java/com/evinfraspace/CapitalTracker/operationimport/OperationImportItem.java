@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import com.evinfraspace.CapitalTracker.common.CurrencyCode;
+import com.evinfraspace.CapitalTracker.operation.NormalizedOperationMoney;
 import com.evinfraspace.CapitalTracker.operation.OperationType;
 
 import jakarta.persistence.Column;
@@ -52,12 +53,21 @@ public class OperationImportItem {
 	@Column(precision = 28, scale = 8)
 	private BigDecimal amount;
 
+	@Column(name = "accrued_interest", nullable = false, precision = 28, scale = 8)
+	private BigDecimal accruedInterest;
+
+	@Column(name = "settlement_amount", nullable = false, precision = 28, scale = 8)
+	private BigDecimal settlementAmount;
+
 	@Column(precision = 28, scale = 8)
 	private BigDecimal fee;
 
 	@Enumerated(EnumType.STRING)
 	@Column(length = 3)
 	private CurrencyCode currency;
+
+	@Column(name = "parent_external_id", length = 128)
+	private String parentExternalId;
 
 	@Column(name = "raw_payload", columnDefinition = "text")
 	private String rawPayload;
@@ -95,6 +105,31 @@ public class OperationImportItem {
 			String rawPayload,
 			ImportItemStatus status
 	) {
+		this(id, batchId, rowNumber, sourceOperationId, sourceOrder, occurredAt, type, instrumentId,
+				quantity, unitPrice, amount, BigDecimal.ZERO,
+				amount == null ? BigDecimal.ZERO : amount, fee, currency, null, rawPayload, status);
+	}
+
+	public OperationImportItem(
+			UUID id,
+			UUID batchId,
+			int rowNumber,
+			String sourceOperationId,
+			int sourceOrder,
+			Instant occurredAt,
+			OperationType type,
+			UUID instrumentId,
+			BigDecimal quantity,
+			BigDecimal unitPrice,
+			BigDecimal amount,
+			BigDecimal accruedInterest,
+			BigDecimal settlementAmount,
+			BigDecimal fee,
+			CurrencyCode currency,
+			String parentExternalId,
+			String rawPayload,
+			ImportItemStatus status
+	) {
 		this.id = id;
 		this.batchId = batchId;
 		this.rowNumber = rowNumber;
@@ -106,8 +141,11 @@ public class OperationImportItem {
 		this.quantity = quantity;
 		this.unitPrice = unitPrice;
 		this.amount = amount;
+		this.accruedInterest = accruedInterest == null ? BigDecimal.ZERO : accruedInterest;
+		this.settlementAmount = settlementAmount == null ? BigDecimal.ZERO : settlementAmount;
 		this.fee = fee;
 		this.currency = currency;
+		this.parentExternalId = parentExternalId;
 		this.rawPayload = rawPayload;
 		this.status = status;
 	}
@@ -148,8 +186,16 @@ public class OperationImportItem {
 		return quantity;
 	}
 
+	public void setQuantity(BigDecimal quantity) {
+		this.quantity = quantity;
+	}
+
 	public BigDecimal getUnitPrice() {
 		return unitPrice;
+	}
+
+	public void setUnitPrice(BigDecimal unitPrice) {
+		this.unitPrice = unitPrice;
 	}
 
 	public BigDecimal getAmount() {
@@ -160,12 +206,48 @@ public class OperationImportItem {
 		this.amount = amount;
 	}
 
+	public BigDecimal getAccruedInterest() {
+		return accruedInterest;
+	}
+
+	public void setAccruedInterest(BigDecimal accruedInterest) {
+		this.accruedInterest = accruedInterest;
+	}
+
+	public BigDecimal getSettlementAmount() {
+		return settlementAmount;
+	}
+
+	public void setSettlementAmount(BigDecimal settlementAmount) {
+		this.settlementAmount = settlementAmount;
+	}
+
 	public BigDecimal getFee() {
 		return fee;
 	}
 
+	public void setFee(BigDecimal fee) {
+		this.fee = fee;
+	}
+
+	/**
+	 * Applies the full monetary normalization result so preview storage matches confirm.
+	 */
+	public void applyNormalizedMoney(NormalizedOperationMoney money) {
+		this.quantity = money.quantity();
+		this.unitPrice = money.unitPrice();
+		this.amount = money.amount();
+		this.accruedInterest = money.accruedInterest();
+		this.settlementAmount = money.settlementAmount();
+		this.fee = money.fee();
+	}
+
 	public CurrencyCode getCurrency() {
 		return currency;
+	}
+
+	public String getParentExternalId() {
+		return parentExternalId;
 	}
 
 	public String getRawPayload() {

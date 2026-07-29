@@ -17,7 +17,7 @@
       "type": "DEPOSIT",
       "amount": 100000.00,
       "currency": "RUB",
-      "rawPayload": "{\"brokerLine\":1,\"comment\":\"initial funding\"}"
+      "rawPayload": "{\"brokerLine\":1,\"comment\":\"initial funding; omitted accruedInterest/settlementAmount keep backward compatibility\"}"
     },
     {
       "sourceOperationId": "demo-002",
@@ -30,6 +30,43 @@
       "fee": 0,
       "currency": "RUB",
       "rawPayload": "{\"brokerLine\":2,\"ticker\":\"REPLACE_ME\"}"
+    },
+    {
+      "sourceOperationId": "demo-ofz-sell",
+      "sourceOrder": 3,
+      "occurredAt": "2026-01-03T10:00:00Z",
+      "type": "SELL",
+      "instrumentId": "00000000-0000-0000-0000-000000000003",
+      "quantity": 44,
+      "unitPrice": 970.99,
+      "amount": 42723.56,
+      "accruedInterest": 1247.84,
+      "settlementAmount": 43971.40,
+      "fee": 0,
+      "currency": "RUB",
+      "rawPayload": "{\"comment\":\"OFZ-style settlement: 44*970.99 + 1247.84 = 43971.40\"}"
+    },
+    {
+      "sourceOperationId": "demo-sell-parent",
+      "sourceOrder": 4,
+      "occurredAt": "2026-01-04T10:00:00Z",
+      "type": "SELL",
+      "instrumentId": "00000000-0000-0000-0000-000000000002",
+      "quantity": 2,
+      "unitPrice": 1100.00,
+      "fee": 0,
+      "currency": "RUB",
+      "rawPayload": "{\"comment\":\"Variant B: parent fee=0; child FEE below\"}"
+    },
+    {
+      "sourceOperationId": "demo-sell-fee",
+      "sourceOrder": 5,
+      "occurredAt": "2026-01-04T10:00:01Z",
+      "type": "FEE",
+      "amount": 15.00,
+      "currency": "RUB",
+      "parentSourceOperationId": "demo-sell-parent",
+      "rawPayload": "{\"comment\":\"standalone FEE linked via parentSourceOperationId (persists as parentExternalId)\"}"
     }
   ]
 }

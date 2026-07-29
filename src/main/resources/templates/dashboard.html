@@ -109,13 +109,49 @@
 			</table>
 		</section>
 
+		<section class="panel" th:if="${fxRequired}">
+			<div class="alert alert-info">
+				<strong th:text="${fxWarning}">Для общей оценки и графика нужны валютные курсы</strong>
+				<p class="muted">Статус оценки: <span th:text="${valuationStatus}">FX_REQUIRED</span>.
+					Суммы разных валют не складываются.</p>
+			</div>
+		</section>
+
+		<section class="panel" th:if="${currencyBuckets != null and !currencyBuckets.isEmpty()}">
+			<h2>Остатки по валютам</h2>
+			<table>
+				<thead>
+				<tr>
+					<th>Валюта</th>
+					<th>Cash</th>
+					<th>Позиции</th>
+					<th>Итого</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:each="b : ${currencyBuckets}">
+					<td th:text="${b.currency()}"></td>
+					<td th:replace="~{fragments :: money(${b.cashBalance()}, ${b.currency()})}"></td>
+					<td th:replace="~{fragments :: money(${b.positionsMarketValue()}, ${b.currency()})}"></td>
+					<td th:replace="~{fragments :: money(${b.subtotal()}, ${b.currency()})}"></td>
+				</tr>
+				</tbody>
+			</table>
+		</section>
+
 		<section class="panel" th:if="${endValue != null}">
 			<h2>Позиции на конечную дату</h2>
-			<p class="muted">
+			<p class="muted" th:if="${endValue.totalValue() != null}">
 				Cash:
 				<span th:replace="~{fragments :: money(${endValue.cashBalance()}, ${currency})}"></span>
 				· Рыночная стоимость позиций:
 				<span th:replace="~{fragments :: money(${endValue.positionsMarketValue()}, ${currency})}"></span>
+				· Итого:
+				<span th:replace="~{fragments :: money(${endValue.totalValue()}, ${currency})}"></span>
+			</p>
+			<p class="muted" th:if="${endValue.totalValue() == null}">
+				Общий итог недоступен без валютных курсов (reporting:
+				<span th:text="${endValue.reportingCurrency()}">RUB</span>).
 			</p>
 			<table>
 				<thead>
@@ -161,16 +197,18 @@
 					<th>Инструмент</th>
 					<th>Количество</th>
 					<th>Цена</th>
-					<th>Сумма</th>
+					<th>Сумма сделки</th>
 					<th>Комиссия</th>
 					<th>Валюта</th>
+					<th>Детали</th>
 				</tr>
 				</thead>
 				<tbody>
 				<tr th:if="${recentOperations.isEmpty()}">
-					<td colspan="11">Операций нет</td>
+					<td colspan="12">Операций нет</td>
 				</tr>
-				<tr th:each="op : ${recentOperations}">
+				<th:block th:each="op : ${recentOperations}">
+				<tr>
 					<td th:text="${op.occurredAtLocal()}"></td>
 					<td th:text="${op.type()}"></td>
 					<td th:text="${op.accountName()}"></td>
@@ -182,7 +220,36 @@
 					<td th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></td>
 					<td th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></td>
 					<td th:text="${op.currency()}"></td>
+					<td>
+						<details th:if="${op.showTradeSettlementDetails()}">
+							<summary>Settlement</summary>
+							<ul class="op-settlement muted">
+								<li>
+									Сумма сделки:
+									<span th:replace="~{fragments :: money(${op.amount()}, ${op.currency()})}"></span>
+								</li>
+								<li th:if="${op.hasAccruedInterest()}">
+									НКД:
+									<span th:replace="~{fragments :: money(${op.accruedInterest()}, ${op.currency()})}"></span>
+								</li>
+								<li>
+									Settlement:
+									<span th:replace="~{fragments :: money(${op.settlementAmount()}, ${op.currency()})}"></span>
+								</li>
+								<li>
+									Комиссия:
+									<span th:replace="~{fragments :: money(${op.fee()}, ${op.currency()})}"></span>
+								</li>
+								<li>
+									Cash delta:
+									<span th:replace="~{fragments :: money(${op.cashDelta()}, ${op.currency()})}"></span>
+								</li>
+							</ul>
+						</details>
+						<span th:unless="${op.showTradeSettlementDetails()}">—</span>
+					</td>
 				</tr>
+				</th:block>
 				</tbody>
 			</table>
 		</section>

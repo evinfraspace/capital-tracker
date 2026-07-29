@@ -47,6 +47,11 @@ account / instrument / operation / operationimport / tinvest / marketprice / por
 * Цена: ровно одна запись на `(instrument_id, price_date)`; при оценке берётся последняя с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`.
 * Уникальность инструмента: `(ticker, currency)`.
 * Идемпотентность импортированных операций: `(account_id, source, external_id)`.
+* Cash ведётся **по валютам** (`cashByCurrency`); `baseCurrency` счёта — валюта отчётности, не жёсткий кошелёк. Суммирование валют без FX запрещено.
+* Для BUY/SELL/REDEMPTION: `settlementAmount = amount + accruedInterest` (НКД); cash-flow использует settlement. Amount считается из уже нормализованных `quantity`/`unitPrice` (`OperationMonetaryNormalizer`). См. [docs/domain/trade-settlement.md](docs/domain/trade-settlement.md).
+* Оценка: `COMPLETE` или `FX_REQUIRED`. Aggregate change/history → `409 FX_CONVERSION_REQUIRED`, если valuation неполна **или** в периоде есть cash-операции не в reporting currency (даже при нулевом иностранном остатке). См. [docs/domain/multicurrency-ledger.md](docs/domain/multicurrency-ledger.md).
+* `PositionValueDto.currency` отдаётся в REST value без отдельного instrument lookup.
+* Схема: Flyway **V8** (`accrued_interest`, `settlement_amount`, `parent_external_id`). Миграция V9 для этого этапа не требуется.
 
 ### Универсальный пакетный импорт
 
@@ -70,9 +75,11 @@ account / instrument / operation / operationimport / tinvest / marketprice / por
 * Список импортов (`GET /api/operation-imports` и страница `/imports`) сортируется стабильно: `createdAt DESC, id DESC`. Ответ — **summary** без `items`, с пагинацией `page`/`size` (default 20, max 100). Подробности со строками — только `GET /api/operation-imports/{batchId}` и UI при открытии сессии.
 * FK (миграция V4): `portfolio_operation.import_batch_id` → `operation_import_batch`; `operation_import_item.created_portfolio_operation_id` → `portfolio_operation`.
 * `saveAll` используется для единого application-level сохранения; Hibernate JDBC batching (`hibernate.jdbc.batch_size=50`, `order_inserts`/`order_updates`) уменьшает число сетевых round-trips к PostgreSQL. Это не один SQL INSERT на весь пакет.
+* Preview и confirm используют один `OperationMonetaryNormalizer`. После успешной preview-нормализации в `OperationImportItem` сохраняются **все** нормализованные поля: `quantity`, `unitPrice`, `amount`, `accruedInterest`, `settlementAmount`, `fee`. Preview response строится из сохранённого item (не из исходного DTO), поэтому accounting-значения с избыточным scale не возвращаются. Для BUY/SELL всегда `amount = MoneyMath.multiplyMoney(quantity, unitPrice)` на сохранённых значениях; preview и confirm монетарно идентичны.
 * Дубли не блокируют confirm; сохраняются только `NEW`. Пакет из одних дублей — успешный no-op.
 * Лимит размера: `capital-tracker.import.max-batch-size` (по умолчанию 5000).
 * Пример JSON: [docs/import/sample-normalized-operations.json](docs/import/sample-normalized-operations.json).
+* Документация импорта: [docs/import/README.md](docs/import/README.md).
 
 REST:
 
@@ -92,7 +99,7 @@ Web UI: `/imports` — загрузка `.json` (источник фиксиро
 
 * Токен только из `T_INVEST_TOKEN`; не в БД, HTML, REST, логах, `toString`.
 * Интеграция выключена по умолчанию (`capital-tracker.t-invest.enabled=false`).
-* Discovery сохраняет evidence: operations (отдельные money currencies), trades, instrument snapshots на run; **не** создаёт `PortfolioOperation` / import batch / confirm.
+* Discovery сохраняет evidence: operations (отдельные money currencies), trades, instrument snapshots на run; **не** создаёт `PortfolioOperation` / import batch / confirm и **не** вызывает `OperationImportService`. Маппинг discovery → `NormalizedImportBatch` — будущая работа.
 * API-вызовы вне DB-транзакции; период `[fromInclusive, toExclusive)`; gateway: `toInclusive = toExclusive − 1ns`.
 * Локальные ошибки Instruments API (`INSTRUMENT_NOT_FOUND` / `…_INVALID` / `…_UID_MISSING`) → snapshot `FAILED`, run `COMPLETED`. Фатальные (auth/rate-limit/timeout/unavailable) → run `FAILED` без partial evidence.
 * Linking: batch trades, ответ с `updatedRuns[]`; export с raw payload ограничен (`export-max-operations-with-raw`, `export-max-total-raw-bytes`) → HTTP 413.
@@ -129,11 +136,13 @@ Web UI: `/t-invest`.
 
 ```text
 amount = quantity × unitPrice
+settlementAmount = amount + accruedInterest   // НКД; по умолчанию accruedInterest = 0
 ```
 
 * `quantity` и `unitPrice` обязательны и положительны.
 * Сервер всегда сохраняет вычисленный `amount` (масштаб денег — 2 знака, `HALF_UP`).
 * Поле `amount` во входном DTO для BUY/SELL необязательно; если клиент его передал, оно должно точно совпадать с `quantity × unitPrice`, иначе `400` (`INCONSISTENT_OPERATION_AMOUNT`).
+* `accruedInterest` разрешён только для BUY/SELL/REDEMPTION; cash-flow использует `settlementAmount`, не notional в одиночку.
 * Комиссия (`fee`) **не** входит в `amount` и учитывается отдельно в cash-flow.
 
 ### Комиссия (`fee`)
@@ -177,8 +186,12 @@ fee = null | 0
 ### Формулы
 
 ```text
-value(D) = cash(D) + Σ quantity × marketPrice
+value(D) = cash(D) + Σ quantity × marketPrice   // только в валюте отчётности при COMPLETE
+```
 
+При ненулевых остатках в других валютах: `valuationStatus = FX_REQUIRED`, `totalValue = null`.
+
+```text
 investmentResult = endValue - startValue - deposits + withdrawals
 netExternalCashFlow = deposits - withdrawals
 residualMarketAndTradingResult =
@@ -384,9 +397,9 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 
 ## Ограничения MVP
 
-* Нет мультивалютной конвертации (расчёты в базовой валюте счёта).
+* Мультивалютный cash/ledger есть; **конвертация FX ещё нет** (`FX_REQUIRED` вместо суммарного total).
 * Нет пользователей/авторизации.
-* Есть read-only T-Invest discovery (`tinvest`); полноценный импорт в портфель и адаптер СберИнвестиций ещё не подключены.
+* Есть read-only T-Invest discovery (`tinvest`); маппинг в `NormalizedImportBatch` / `OperationImportService` и адаптер СберИнвестиций ещё не подключены.
 * Нет TWR/XIRR, FIFO и налогового учёта по НК РФ.
 * Нет маржинальной торговли и коротких позиций (cash ≥ 0, quantity ≥ 0 на всей временной линии).
 * Web UI — локальный MVP без сложного дизайна; редактирование/удаление записей не реализовано.
@@ -394,8 +407,8 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 
 ## Следующий этап
 
-1. Утверждение stable ID по результатам T-Invest discovery → `NormalizedImportBatch` → preview → ручной confirm.
+1. Утверждение stable ID по результатам T-Invest discovery → mapper → `NormalizedImportBatch` → preview → ручной confirm (discovery по-прежнему не вызывает import service).
 2. Парсер отчётов СберИнвестиций → `NormalizedImportBatch`.
 3. Загрузка дневных котировок.
-4. Мультивалютность и валюта оценки.
+4. FX-конвертация (курсы) для aggregate value/change/history.
 5. Аутентификация и изоляция данных пользователя.

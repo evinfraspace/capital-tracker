@@ -24,6 +24,22 @@ public class ApiExceptionHandler {
 
 	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+	@ExceptionHandler(FxConversionRequiredException.class)
+	public ResponseEntity<ApiErrorResponse> handleFxConversion(
+			FxConversionRequiredException ex,
+			HttpServletRequest request
+	) {
+		List<String> currencies = ex.getCurrencies().stream().map(Enum::name).toList();
+		return ResponseEntity.status(ex.getHttpStatus()).body(new ApiErrorResponse(
+				ex.getCode(),
+				ex.getMessage(),
+				Instant.now(),
+				request.getRequestURI(),
+				List.of(),
+				currencies
+		));
+	}
+
 	@ExceptionHandler(DomainException.class)
 	public ResponseEntity<ApiErrorResponse> handleDomain(DomainException ex, HttpServletRequest request) {
 		return ResponseEntity.status(ex.getHttpStatus()).body(error(

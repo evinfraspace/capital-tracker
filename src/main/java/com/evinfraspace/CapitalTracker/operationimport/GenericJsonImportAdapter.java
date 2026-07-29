@@ -52,7 +52,17 @@ public final class GenericJsonImportAdapter {
 				op.amount(),
 				op.fee(),
 				op.currency(),
-				op.rawPayload()
+				op.rawPayload(),
+				op.accruedInterest(),
+				op.settlementAmount(),
+				blankToNull(op.parentSourceOperationId())
 		);
+	}
+
+	private static String blankToNull(String value) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		return value.trim();
 	}
 }

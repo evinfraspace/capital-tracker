@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.evinfraspace.CapitalTracker.account.BrokerAccount;
 import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
-import com.evinfraspace.CapitalTracker.common.MoneyMath;
 import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
 import com.evinfraspace.CapitalTracker.instrument.Instrument;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentService;
@@ -47,23 +46,12 @@ public class PortfolioOperationService {
 		OperationValidator.validate(request);
 
 		BrokerAccount account = accountService.requireAccountForUpdate(request.accountId());
-		if (request.currency() != account.getBaseCurrency()) {
-			throw DomainExceptions.currencyMismatch(
-					"Operation currency " + request.currency()
-							+ " does not match account base currency " + account.getBaseCurrency()
-			);
-		}
 
 		Instrument instrument = null;
 		if (request.instrumentId() != null) {
 			instrument = instrumentService.requireInstrument(request.instrumentId());
-			if (instrument.getCurrency() != account.getBaseCurrency()) {
-				throw DomainExceptions.currencyMismatch(
-						"Instrument currency " + instrument.getCurrency()
-								+ " does not match account base currency " + account.getBaseCurrency()
-				);
-			}
 		}
+		validateOperationCurrency(request, instrument);
 
 		OperationSource requested = request.source();
 		if (requested != null && requested != OperationSource.MANUAL) {
@@ -82,10 +70,7 @@ public class PortfolioOperationService {
 			);
 		}
 
-		BigDecimal fee = request.fee() == null ? MoneyMath.zeroMoney() : MoneyMath.money(request.fee());
-		BigDecimal amount = OperationValidator.resolveAmount(request);
-		BigDecimal quantity = request.quantity() == null ? null : MoneyMath.quantity(request.quantity());
-		BigDecimal unitPrice = request.unitPrice() == null ? null : MoneyMath.price(request.unitPrice());
+		NormalizedOperationMoney money = OperationMonetaryNormalizer.normalize(request);
 
 		Instant createdAt = Instant.now();
 		PortfolioOperation operation = new PortfolioOperation(
@@ -94,20 +79,48 @@ public class PortfolioOperationService {
 				instrument == null ? null : instrument.getId(),
 				request.occurredAt(),
 				request.type(),
-				quantity,
-				unitPrice,
-				amount,
-				fee,
+				money.quantity(),
+				money.unitPrice(),
+				money.amount(),
+				money.accruedInterest(),
+				money.settlementAmount(),
+				money.fee(),
 				request.currency(),
 				externalId,
+				null,
 				source,
-				createdAt
+				createdAt,
+				null,
+				null
 		);
 
 		List<PortfolioOperation> existing = repository.findAllByAccountIdOrdered(account.getId());
 		timelineValidator.validateAfterInsert(account.getId(), existing, operation);
 
 		return OperationResponse.from(repository.save(operation));
+	}
+
+	/**
+	 * Instrument-linked types must use the instrument currency. Cash-only types (and FEE with
+	 * optional instrument context) may use any supported currency. Account {@code baseCurrency}
+	 * is reporting currency only and is not enforced here.
+	 */
+	public static void validateOperationCurrency(CreateOperationRequest request, Instrument instrument) {
+		OperationType type = request.type();
+		if (OperationValidator.requiresInstrument(type)) {
+			if (instrument == null) {
+				return;
+			}
+			if (request.currency() != instrument.getCurrency()) {
+				throw DomainExceptions.instrumentCurrencyMismatch(
+						"Operation currency " + request.currency()
+								+ " does not match instrument currency " + instrument.getCurrency()
+								+ " for operation type " + type
+				);
+			}
+			return;
+		}
+		// FEE with instrumentId: currency may differ from instrument (broker commission currency).
 	}
 
 	@Transactional(readOnly = true)

@@ -235,6 +235,16 @@ th {
 	color: var(--accent-hover);
 }
 
+.op-settlement {
+	margin: 0.35rem 0 0;
+	padding-left: 1.1rem;
+	list-style: disc;
+}
+
+.op-settlement li {
+	margin: 0.15rem 0;
+}
+
 @media (max-width: 900px) {
 	.filters,
 	.form-grid,

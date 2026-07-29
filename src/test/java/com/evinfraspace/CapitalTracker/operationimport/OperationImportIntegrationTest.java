@@ -194,8 +194,10 @@ class OperationImportIntegrationTest {
 								    "sourceOperationId": "bad-currency",
 								    "sourceOrder": 2,
 								    "occurredAt": "2026-01-01T10:00:00Z",
-								    "type": "DEPOSIT",
-								    "amount": 100,
+								    "type": "BUY",
+								    "instrumentId": "%s",
+								    "quantity": 1,
+								    "unitPrice": 10,
 								    "currency": "USD"
 								  },
 								  {
@@ -207,10 +209,10 @@ class OperationImportIntegrationTest {
 								    "currency": "RUB"
 								  }
 								]
-								""".formatted(UUID.randomUUID(), knownInstrument))))
+								""".formatted(UUID.randomUUID(), knownInstrument, knownInstrument))))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.items[0].errorCode").value("UNKNOWN_INSTRUMENT"))
-				.andExpect(jsonPath("$.items[1].errorCode").value("INVALID_CURRENCY"))
+				.andExpect(jsonPath("$.items[1].errorCode").value("OPERATION_INSTRUMENT_CURRENCY_MISMATCH"))
 				.andExpect(jsonPath("$.items[2].errorCode").value("INVALID_OPERATION"));
 	}
 

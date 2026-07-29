@@ -2,10 +2,12 @@ package com.evinfraspace.CapitalTracker.common.error;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 
+import com.evinfraspace.CapitalTracker.common.CurrencyCode;
 import com.evinfraspace.CapitalTracker.operation.OperationType;
 
 public final class DomainExceptions {
@@ -41,11 +43,20 @@ public final class DomainExceptions {
 
 	public static InsufficientCashException insufficientCash(
 			UUID accountId,
+			CurrencyCode currency,
 			BigDecimal required,
 			BigDecimal available,
 			Instant occurredAt
 	) {
-		return new InsufficientCashException(accountId, required, available, occurredAt);
+		return new InsufficientCashException(accountId, currency, required, available, occurredAt);
+	}
+
+	public static FxConversionRequiredException fxConversionRequired(Collection<CurrencyCode> currencies) {
+		return new FxConversionRequiredException(currencies);
+	}
+
+	public static DomainException instrumentCurrencyMismatch(String message) {
+		return badRequest("OPERATION_INSTRUMENT_CURRENCY_MISMATCH", message);
 	}
 
 	public static InconsistentOperationAmountException inconsistentOperationAmount(

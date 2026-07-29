@@ -23,9 +23,21 @@ public record OperationView(
 		BigDecimal quantity,
 		BigDecimal unitPrice,
 		BigDecimal amount,
+		BigDecimal accruedInterest,
+		BigDecimal settlementAmount,
 		BigDecimal fee,
+		BigDecimal cashDelta,
 		CurrencyCode currency,
 		String externalId,
 		OperationSource source
 ) {
+	public boolean showTradeSettlementDetails() {
+		return type == OperationType.BUY
+				|| type == OperationType.SELL
+				|| type == OperationType.REDEMPTION;
+	}
+
+	public boolean hasAccruedInterest() {
+		return accruedInterest != null && accruedInterest.signum() > 0;
+	}
 }

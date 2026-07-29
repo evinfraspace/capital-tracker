@@ -99,6 +99,55 @@ class OperationValidatorTest {
 		)));
 	}
 
+	@Test
+	void accruedInterestForbiddenOnDeposit() {
+		DomainException ex = assertThrows(DomainException.class, () -> OperationValidator.validate(request(
+				OperationType.DEPOSIT, null, null, null, bd("1000"), bd("0"), bd("10"), null
+		)));
+		assertEquals("OPERATION_ACCRUED_INTEREST_NOT_ALLOWED", ex.getCode());
+	}
+
+	@Test
+	void negativeAccruedInterestRejected() {
+		DomainException ex = assertThrows(DomainException.class, () -> OperationValidator.validate(request(
+				OperationType.BUY, UUID.randomUUID(), bd("1"), bd("100"), null, bd("0"), bd("-1"), null
+		)));
+		assertEquals("OPERATION_ACCRUED_INTEREST_INVALID", ex.getCode());
+	}
+
+	@Test
+	void inconsistentSettlementAmountRejected() {
+		DomainException ex = assertThrows(DomainException.class, () -> OperationValidator.validate(request(
+				OperationType.SELL,
+				UUID.randomUUID(),
+				bd("44"),
+				bd("970.99"),
+				bd("42723.56"),
+				bd("0"),
+				bd("1247.84"),
+				bd("43971.41")
+		)));
+		assertEquals("OPERATION_SETTLEMENT_AMOUNT_INCONSISTENT", ex.getCode());
+	}
+
+	@Test
+	void ofzExampleSettlementIsFortyFourTimesPricePlusAccrued() {
+		CreateOperationRequest sell = request(
+				OperationType.SELL,
+				UUID.randomUUID(),
+				bd("44"),
+				bd("970.99"),
+				null,
+				bd("0"),
+				bd("1247.84"),
+				bd("43971.40")
+		);
+		assertDoesNotThrow(() -> OperationValidator.validate(sell));
+		assertEquals(0, MoneyMath.money(bd("42723.56")).compareTo(OperationValidator.resolveAmount(sell)));
+		assertEquals(0, MoneyMath.money(bd("1247.84")).compareTo(OperationValidator.resolveAccruedInterest(sell)));
+		assertEquals(0, MoneyMath.money(bd("43971.40")).compareTo(OperationValidator.resolveSettlementAmount(sell)));
+	}
+
 	private static CreateOperationRequest request(
 			OperationType type,
 			UUID instrumentId,
@@ -106,6 +155,19 @@ class OperationValidatorTest {
 			BigDecimal unitPrice,
 			BigDecimal amount,
 			BigDecimal fee
+	) {
+		return request(type, instrumentId, quantity, unitPrice, amount, fee, null, null);
+	}
+
+	private static CreateOperationRequest request(
+			OperationType type,
+			UUID instrumentId,
+			BigDecimal quantity,
+			BigDecimal unitPrice,
+			BigDecimal amount,
+			BigDecimal fee,
+			BigDecimal accruedInterest,
+			BigDecimal settlementAmount
 	) {
 		return new CreateOperationRequest(
 				UUID.randomUUID(),
@@ -118,7 +180,9 @@ class OperationValidatorTest {
 				fee,
 				CurrencyCode.RUB,
 				null,
-				OperationSource.MANUAL
+				OperationSource.MANUAL,
+				accruedInterest,
+				settlementAmount
 		);
 	}
 
