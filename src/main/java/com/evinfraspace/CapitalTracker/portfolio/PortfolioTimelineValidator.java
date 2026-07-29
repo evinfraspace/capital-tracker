@@ -6,6 +6,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -15,13 +17,32 @@ import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
 
 /**
  * Replays the full account operation timeline and rejects any state where cash or a position
- * quantity would become negative. Used before persisting a new (possibly backdated) operation.
+ * quantity would become negative. Used before persisting a new (possibly backdated) operation
+ * or a batch of imported operations.
+ *
+ * <p><b>Deterministic timeline order</b> (same for preview, confirm, repository history, and
+ * portfolio calculations):
+ * <ol>
+ *   <li>{@code occurredAt} ascending</li>
+ *   <li>{@code sourceOrder} ascending; {@code null} (manual / legacy) sorts last</li>
+ *   <li>{@code externalId} ascending; {@code null} sorts last
+ *       ({@code sourceOperationId} for imports — final stable tie-breaker when
+ *       {@code sourceOrder} is shared)</li>
+ *   <li>{@code createdAt} ascending</li>
+ *   <li>{@code id} ascending</li>
+ * </ol>
+ *
+ * <p>{@code sourceOrder} is not required to be unique; {@code externalId}/{@code sourceOperationId}
+ * resolves ties. Preview must use the same fields that will be persisted — do not fabricate order
+ * via synthetic {@code createdAt} offsets.
  */
 @Component
 public class PortfolioTimelineValidator {
 
-	private static final Comparator<PortfolioOperation> TIMELINE_ORDER = Comparator
+	public static final Comparator<PortfolioOperation> TIMELINE_ORDER = Comparator
 			.comparing(PortfolioOperation::getOccurredAt)
+			.thenComparing(PortfolioOperation::getSourceOrder, Comparator.nullsLast(Integer::compareTo))
+			.thenComparing(PortfolioOperation::getExternalId, Comparator.nullsLast(String::compareTo))
 			.thenComparing(PortfolioOperation::getCreatedAt)
 			.thenComparing(PortfolioOperation::getId);
 
@@ -36,6 +57,20 @@ public class PortfolioTimelineValidator {
 		List<PortfolioOperation> timeline = new ArrayList<>(existing.size() + 1);
 		timeline.addAll(existing);
 		timeline.add(candidate);
+		validateMergedTimeline(accountId, timeline, Set.of(candidate.getId()));
+	}
+
+	/**
+	 * Validates a fully merged timeline (existing + one or more candidates).
+	 * {@code newOperationIds} identifies which operations are being inserted so that
+	 * immediate vs subsequent violations can be attributed correctly.
+	 */
+	public void validateMergedTimeline(
+			UUID accountId,
+			List<PortfolioOperation> mergedTimeline,
+			Set<UUID> newOperationIds
+	) {
+		List<PortfolioOperation> timeline = new ArrayList<>(mergedTimeline);
 		timeline.sort(TIMELINE_ORDER);
 
 		BigDecimal cash = BigDecimal.ZERO;
@@ -47,7 +82,7 @@ public class PortfolioTimelineValidator {
 			cash = cash.add(cashDelta);
 			if (cash.signum() < 0) {
 				BigDecimal required = cashDelta.negate();
-				rejectCash(accountId, candidate.getId(), operation, required, cashBefore);
+				rejectCash(accountId, newOperationIds, operation, required, cashBefore);
 			}
 
 			UUID instrumentId = operation.getInstrumentId();
@@ -61,7 +96,7 @@ public class PortfolioTimelineValidator {
 			if (next.signum() < 0) {
 				rejectPosition(
 						accountId,
-						candidate.getId(),
+						newOperationIds,
 						operation,
 						instrumentId,
 						qtyDelta.negate(),
@@ -78,12 +113,12 @@ public class PortfolioTimelineValidator {
 
 	private static void rejectCash(
 			UUID accountId,
-			UUID candidateId,
+			Set<UUID> newOperationIds,
 			PortfolioOperation failing,
 			BigDecimal required,
 			BigDecimal available
 	) {
-		if (!failing.getId().equals(candidateId)) {
+		if (!newOperationIds.contains(failing.getId())) {
 			throw DomainExceptions.portfolioTimelineViolation(
 					accountId,
 					failing.getOccurredAt(),
@@ -98,13 +133,13 @@ public class PortfolioTimelineValidator {
 
 	private static void rejectPosition(
 			UUID accountId,
-			UUID candidateId,
+			Set<UUID> newOperationIds,
 			PortfolioOperation failing,
 			UUID instrumentId,
 			BigDecimal required,
 			BigDecimal available
 	) {
-		if (!failing.getId().equals(candidateId)) {
+		if (!newOperationIds.contains(failing.getId())) {
 			throw DomainExceptions.portfolioTimelineViolation(
 					accountId,
 					failing.getOccurredAt(),
@@ -122,5 +157,76 @@ public class PortfolioTimelineValidator {
 				available,
 				failing.getOccurredAt()
 		);
+	}
+
+	/**
+	 * Finds the operation in {@code sortedTimeline} that would first violate cash/position
+	 * invariants, or empty if the timeline is valid. Does not throw.
+	 */
+	public TimelineFailure findFirstFailure(List<PortfolioOperation> sortedOrUnsortedTimeline) {
+		List<PortfolioOperation> timeline = new ArrayList<>(sortedOrUnsortedTimeline);
+		timeline.sort(TIMELINE_ORDER);
+
+		BigDecimal cash = BigDecimal.ZERO;
+		Map<UUID, BigDecimal> quantities = new LinkedHashMap<>();
+
+		for (PortfolioOperation operation : timeline) {
+			BigDecimal cashBefore = cash;
+			BigDecimal cashDelta = CashFlowRules.cashDelta(operation);
+			cash = cash.add(cashDelta);
+			if (cash.signum() < 0) {
+				return new TimelineFailure(
+						operation,
+						TimelineFailureKind.CASH,
+						cashDelta.negate(),
+						cashBefore,
+						null
+				);
+			}
+
+			UUID instrumentId = operation.getInstrumentId();
+			BigDecimal qtyDelta = CashFlowRules.positionQuantityDelta(operation);
+			if (instrumentId == null || qtyDelta.signum() == 0) {
+				continue;
+			}
+
+			BigDecimal available = quantities.getOrDefault(instrumentId, BigDecimal.ZERO);
+			BigDecimal next = available.add(qtyDelta);
+			if (next.signum() < 0) {
+				return new TimelineFailure(
+						operation,
+						TimelineFailureKind.POSITION,
+						qtyDelta.negate(),
+						available,
+						instrumentId
+				);
+			}
+			if (next.signum() == 0) {
+				quantities.remove(instrumentId);
+			} else {
+				quantities.put(instrumentId, next);
+			}
+		}
+		return null;
+	}
+
+	public enum TimelineFailureKind {
+		CASH,
+		POSITION
+	}
+
+	public record TimelineFailure(
+			PortfolioOperation failingOperation,
+			TimelineFailureKind kind,
+			BigDecimal required,
+			BigDecimal available,
+			UUID instrumentId
+	) {
+		public TimelineFailure {
+			Objects.requireNonNull(failingOperation);
+			Objects.requireNonNull(kind);
+			Objects.requireNonNull(required);
+			Objects.requireNonNull(available);
+		}
 	}
 }

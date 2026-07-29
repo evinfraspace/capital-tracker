@@ -14,6 +14,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * HTML form model for creating operations. Local date-time is interpreted in the configured app zone.
+ * Source is always {@link OperationSource#MANUAL} — the form does not accept a client-chosen source.
  */
 public class OperationForm {
 
@@ -32,7 +33,6 @@ public class OperationForm {
 	private CurrencyCode currency;
 	@Size(max = 128)
 	private String externalId;
-	private OperationSource source;
 
 	public CreateOperationRequest toRequest(AppDateTimeSupport dateTimeSupport) {
 		return new CreateOperationRequest(
@@ -46,7 +46,7 @@ public class OperationForm {
 				fee,
 				currency,
 				blankToNull(externalId),
-				source
+				OperationSource.MANUAL
 		);
 	}
 
@@ -135,13 +135,5 @@ public class OperationForm {
 
 	public void setExternalId(String externalId) {
 		this.externalId = externalId;
-	}
-
-	public OperationSource getSource() {
-		return source;
-	}
-
-	public void setSource(OperationSource source) {
-		this.source = source;
 	}
 }

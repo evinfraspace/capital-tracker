@@ -71,13 +71,6 @@
 				External ID
 				<input type="text" th:field="*{externalId}" maxlength="128"/>
 			</label>
-			<label>
-				Источник
-				<select th:field="*{source}">
-					<option value="">—</option>
-					<option th:each="s : ${sources}" th:value="${s}" th:text="${s}"></option>
-				</select>
-			</label>
 			<button type="submit">Сохранить</button>
 		</form>
 	</section>

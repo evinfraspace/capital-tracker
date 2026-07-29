@@ -70,4 +70,31 @@ public final class DomainExceptions {
 	public static DomainException missingMarketPrice(String message) {
 		return badRequest("MISSING_MARKET_PRICE", message);
 	}
+
+	public static DomainException importBatchNotFound(UUID batchId) {
+		return new DomainException("IMPORT_BATCH_NOT_FOUND", "Import batch not found: " + batchId, HttpStatus.NOT_FOUND.value());
+	}
+
+	public static DomainException importBatchNotConfirmable(String message) {
+		return conflict("IMPORT_BATCH_NOT_CONFIRMABLE", message);
+	}
+
+	public static DomainException importBatchAlreadyConfirmed(UUID batchId) {
+		return conflict("IMPORT_BATCH_ALREADY_CONFIRMED", "Import batch already confirmed: " + batchId);
+	}
+
+	public static DomainException importBatchTooLarge(int size, int max) {
+		return badRequest(
+				"IMPORT_BATCH_TOO_LARGE",
+				"Import batch size " + size + " exceeds limit " + max
+		);
+	}
+
+	public static DomainException invalidImportFile(String message) {
+		return badRequest("INVALID_IMPORT_FILE", message);
+	}
+
+	public static DomainException importTimelineConflict(String message) {
+		return conflict("IMPORT_TIMELINE_CONFLICT", message);
+	}
 }

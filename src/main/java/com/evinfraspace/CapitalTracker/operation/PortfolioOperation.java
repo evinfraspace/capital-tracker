@@ -59,6 +59,16 @@ public class PortfolioOperation {
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
+	/**
+	 * Stable row order from an external import source. Null for manually created operations.
+	 * Used as a timeline tie-breaker after {@code occurredAt}.
+	 */
+	@Column(name = "source_order")
+	private Integer sourceOrder;
+
+	@Column(name = "import_batch_id")
+	private UUID importBatchId;
+
 	protected PortfolioOperation() {
 	}
 
@@ -77,6 +87,27 @@ public class PortfolioOperation {
 			OperationSource source,
 			Instant createdAt
 	) {
+		this(id, accountId, instrumentId, occurredAt, type, quantity, unitPrice, amount, fee, currency,
+				externalId, source, createdAt, null, null);
+	}
+
+	public PortfolioOperation(
+			UUID id,
+			UUID accountId,
+			UUID instrumentId,
+			Instant occurredAt,
+			OperationType type,
+			BigDecimal quantity,
+			BigDecimal unitPrice,
+			BigDecimal amount,
+			BigDecimal fee,
+			CurrencyCode currency,
+			String externalId,
+			OperationSource source,
+			Instant createdAt,
+			Integer sourceOrder,
+			UUID importBatchId
+	) {
 		this.id = id;
 		this.accountId = accountId;
 		this.instrumentId = instrumentId;
@@ -90,6 +121,8 @@ public class PortfolioOperation {
 		this.externalId = externalId;
 		this.source = source;
 		this.createdAt = createdAt;
+		this.sourceOrder = sourceOrder;
+		this.importBatchId = importBatchId;
 	}
 
 	public UUID getId() {
@@ -142,5 +175,13 @@ public class PortfolioOperation {
 
 	public Instant getCreatedAt() {
 		return createdAt;
+	}
+
+	public Integer getSourceOrder() {
+		return sourceOrder;
+	}
+
+	public UUID getImportBatchId() {
+		return importBatchId;
 	}
 }

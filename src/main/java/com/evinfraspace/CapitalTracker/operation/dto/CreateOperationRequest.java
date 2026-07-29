@@ -15,6 +15,10 @@ import jakarta.validation.constraints.Size;
 /**
  * Create portfolio operation.
  *
+ * <p>Public REST always persists {@link OperationSource#MANUAL}. A non-null client
+ * {@code source} other than {@code MANUAL} is rejected; omitted/{@code MANUAL} are accepted.
+ * Broker sources are set only by internal import adapters.
+ *
  * <p>For {@code BUY} and {@code SELL}, {@code amount} is optional: the server always stores
  * {@code amount = quantity × unitPrice}. If the client sends {@code amount}, it must match exactly
  * (after money-scale normalization). Fee is separate and never included in {@code amount}.

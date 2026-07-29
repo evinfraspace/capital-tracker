@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -236,6 +237,52 @@ class PortfolioTimelineValidatorTest {
 				InsufficientPositionException.class,
 				() -> validator.validateAfterInsert(accountId, existing, sell)
 		);
+	}
+
+	@Test
+	void ordersByExternalIdWhenSourceOrderTied() {
+		Instant at = Instant.parse("2024-01-01T10:00:00Z");
+		Instant created = Instant.parse("2024-01-01T12:00:00Z");
+		PortfolioOperation withdrawal = new PortfolioOperation(
+				UUID.fromString("00000000-0000-0000-0000-000000000002"),
+				accountId,
+				null,
+				at,
+				OperationType.WITHDRAWAL,
+				null,
+				null,
+				new BigDecimal("100"),
+				BigDecimal.ZERO,
+				CurrencyCode.RUB,
+				"z-withdrawal",
+				OperationSource.GENERIC_JSON,
+				created,
+				1,
+				null
+		);
+		PortfolioOperation deposit = new PortfolioOperation(
+				UUID.fromString("00000000-0000-0000-0000-000000000001"),
+				accountId,
+				null,
+				at,
+				OperationType.DEPOSIT,
+				null,
+				null,
+				new BigDecimal("100"),
+				BigDecimal.ZERO,
+				CurrencyCode.RUB,
+				"a-deposit",
+				OperationSource.GENERIC_JSON,
+				created,
+				1,
+				null
+		);
+
+		assertDoesNotThrow(() -> validator.validateMergedTimeline(
+				accountId,
+				List.of(withdrawal, deposit),
+				Set.of(withdrawal.getId(), deposit.getId())
+		));
 	}
 
 	private PortfolioOperation op(

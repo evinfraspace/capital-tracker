@@ -65,12 +65,20 @@ public class PortfolioOperationService {
 			}
 		}
 
+		OperationSource requested = request.source();
+		if (requested != null && requested != OperationSource.MANUAL) {
+			throw DomainExceptions.badRequest(
+					"INVALID_OPERATION_SOURCE",
+					"Manual operation API only accepts MANUAL source; broker sources require import adapters"
+			);
+		}
+		OperationSource source = OperationSource.MANUAL;
 		String externalId = blankToNull(request.externalId());
 		if (externalId != null
-				&& repository.findByAccountIdAndExternalId(account.getId(), externalId).isPresent()) {
+				&& repository.findByAccountIdAndSourceAndExternalId(account.getId(), source, externalId).isPresent()) {
 			throw DomainExceptions.conflict(
 					"OPERATION_EXTERNAL_ID_EXISTS",
-					"Operation externalId already exists for account: " + externalId
+					"Operation externalId already exists for account and source: " + externalId
 			);
 		}
 
@@ -92,7 +100,7 @@ public class PortfolioOperationService {
 				fee,
 				request.currency(),
 				externalId,
-				request.source() == null ? OperationSource.MANUAL : request.source(),
+				source,
 				createdAt
 		);
 

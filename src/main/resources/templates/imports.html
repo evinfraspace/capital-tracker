@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: layout(~{::title}, ~{::section})}">
+<head>
+	<title>CapitalTracker — Импорт операций</title>
+</head>
+<body>
+<section>
+	<h1>Импорт операций</h1>
+	<p class="muted">Универсальный пакетный импорт нормализованных операций (GENERIC_JSON). Финансовая проверка выполняется на сервере.</p>
+	<div th:replace="~{fragments :: messages}"></div>
+	<div class="alert alert-error" th:if="${errorMessage}">
+		<span th:if="${errorCode}" th:text="${errorCode} + ': '"></span>
+		<span th:text="${errorMessage}"></span>
+	</div>
+
+	<section class="panel">
+		<h2>Загрузить JSON</h2>
+		<form method="post" th:action="@{/imports/preview}" enctype="multipart/form-data" class="form-grid">
+			<label>
+				Счёт
+				<select name="accountId" required>
+					<option value="">— выберите —</option>
+					<option th:each="a : ${accounts}" th:value="${a.id()}"
+							th:selected="${selectedAccountId != null and selectedAccountId.equals(a.id())}"
+							th:text="${a.name() + ' (' + a.baseCurrency() + ')'}"></option>
+				</select>
+			</label>
+			<div>
+				Источник: GENERIC_JSON
+			</div>
+			<label>
+				JSON-файл
+				<input type="file" name="file" accept=".json,application/json" required id="import-file"/>
+				<small class="muted" id="import-file-name">Файл не выбран</small>
+			</label>
+			<div>
+				<button type="submit">Проверить</button>
+			</div>
+		</form>
+	</section>
+
+	<section class="panel" th:if="${preview != null}">
+		<h2>Предварительный результат</h2>
+		<p>
+			Сессия <span class="mono" th:text="${preview.id()}"></span>
+			· статус <strong th:text="${preview.status()}"></strong>
+			· подтверждаема: <strong th:text="${preview.confirmable() ? 'да' : 'нет'}"></strong>
+		</p>
+		<div class="metrics">
+			<div class="metric">
+				<span class="metric-label">Всего</span>
+				<span class="metric-value" th:text="${preview.totalItems()}">0</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Новые</span>
+				<span class="metric-value" th:text="${preview.newItems()}">0</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Дубли</span>
+				<span class="metric-value" th:text="${preview.duplicateItems()}">0</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Ошибки</span>
+				<span class="metric-value" th:text="${preview.invalidItems()}">0</span>
+			</div>
+			<div class="metric">
+				<span class="metric-label">Конфликты</span>
+				<span class="metric-value" th:text="${preview.conflictItems()}">0</span>
+			</div>
+		</div>
+
+		<div class="alert alert-info" th:if="${preview.status().name() == 'CONFIRMED'}">
+			Сохранено: <span th:text="${preview.importedItems()}"></span>,
+			пропущено дублей: <span th:text="${preview.skippedDuplicates()}"></span>
+		</div>
+
+		<div style="overflow-x:auto">
+			<table>
+				<thead>
+				<tr>
+					<th>#</th>
+					<th>External ID</th>
+					<th>Дата</th>
+					<th>Тип</th>
+					<th>Инструмент</th>
+					<th>Сумма</th>
+					<th>Статус</th>
+					<th>Ошибка</th>
+				</tr>
+				</thead>
+				<tbody>
+				<tr th:each="item : ${preview.items()}">
+					<td th:text="${item.rowNumber()}"></td>
+					<td class="mono" th:text="${item.sourceOperationId()}"></td>
+					<td class="mono" th:text="${item.occurredAt()}"></td>
+					<td th:text="${item.type()}"></td>
+					<td th:text="${item.instrumentTicker() != null ? item.instrumentTicker() : (item.instrumentId() != null ? item.instrumentId() : '—')}"></td>
+					<td th:text="${item.amount()}"></td>
+					<td th:text="${item.status()}"></td>
+					<td>
+						<span th:if="${item.errorCode() != null}" th:text="${item.errorCode()}"></span>
+						<small class="muted" th:if="${item.errorMessage() != null}" th:text="${item.errorMessage()}"></small>
+					</td>
+				</tr>
+				</tbody>
+			</table>
+		</div>
+
+		<form method="post" th:action="@{/imports/confirm}" class="form-grid"
+			  th:if="${preview.status().name() == 'PREVIEWED'}"
+			  onsubmit="return confirm('Подтвердить импорт? Операции будут сохранены атомарно.');">
+			<input type="hidden" name="batchId" th:value="${preview.id()}"/>
+			<input type="hidden" name="accountId" th:value="${preview.accountId()}"/>
+			<div>
+				<button type="submit" th:disabled="${!preview.confirmable()}"
+						th:attr="aria-disabled=${!preview.confirmable()}">
+					Подтвердить импорт
+				</button>
+				<small class="muted" th:if="${!preview.confirmable()}">Кнопка недоступна при ошибках или конфликтах</small>
+			</div>
+		</form>
+
+		<form method="post" th:action="@{/imports/cancel}"
+			  th:if="${preview.status().name() == 'PREVIEWED'}">
+			<input type="hidden" name="batchId" th:value="${preview.id()}"/>
+			<input type="hidden" name="accountId" th:value="${preview.accountId()}"/>
+			<button type="submit" style="background:#5b6775;border-color:#5b6775;margin-top:0.5rem">Отменить сессию</button>
+		</form>
+	</section>
+
+	<section class="panel">
+		<h2>Последние импортные сессии</h2>
+		<table>
+			<thead>
+			<tr>
+				<th>Создана</th>
+				<th>Счёт</th>
+				<th>Источник</th>
+				<th>Статус</th>
+				<th>Новые / дубли / ошибки</th>
+				<th></th>
+			</tr>
+			</thead>
+			<tbody>
+			<tr th:if="${#lists.isEmpty(batches)}">
+				<td colspan="6" class="muted">Пока нет импортов</td>
+			</tr>
+			<tr th:each="b : ${batches}">
+				<td class="mono" th:text="${b.createdAt()}"></td>
+				<td th:text="${b.accountName() != null ? b.accountName() : b.accountId()}"></td>
+				<td th:text="${b.source()}"></td>
+				<td th:text="${b.status()}"></td>
+				<td th:text="${b.newItems() + ' / ' + b.duplicateItems() + ' / ' + (b.invalidItems() + b.conflictItems())}"></td>
+				<td><a th:href="@{/imports(batchId=${b.batchId()}, accountId=${b.accountId()})}">Открыть</a></td>
+			</tr>
+			</tbody>
+		</table>
+	</section>
+
+	<script>
+		(function () {
+			var input = document.getElementById('import-file');
+			var label = document.getElementById('import-file-name');
+			if (!input || !label) return;
+			input.addEventListener('change', function () {
+				label.textContent = input.files && input.files[0] ? input.files[0].name : 'Файл не выбран';
+			});
+		})();
+	</script>
+</section>
+</body>
+</html>

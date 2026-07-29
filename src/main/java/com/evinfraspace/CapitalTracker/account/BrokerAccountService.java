@@ -1,8 +1,11 @@
 package com.evinfraspace.CapitalTracker.account;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,5 +59,14 @@ public class BrokerAccountService {
 	public BrokerAccount requireAccountForUpdate(UUID id) {
 		return repository.findByIdForUpdate(id)
 				.orElseThrow(() -> DomainExceptions.notFound("Broker account not found: " + id));
+	}
+
+	@Transactional(readOnly = true)
+	public Map<UUID, String> namesByIds(Collection<UUID> ids) {
+		if (ids == null || ids.isEmpty()) {
+			return Map.of();
+		}
+		return repository.findAllById(ids).stream()
+				.collect(Collectors.toMap(BrokerAccount::getId, BrokerAccount::getName, (a, b) -> a));
 	}
 }

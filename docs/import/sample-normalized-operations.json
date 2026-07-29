@@ -1,0 +1,35 @@
+{
+  "accountId": "00000000-0000-0000-0000-000000000001",
+  "operations": [
+    {
+      "sourceOperationId": "demo-000",
+      "sourceOrder": 0,
+      "occurredAt": "2026-01-01T08:00:00Z",
+      "type": "DEPOSIT",
+      "amount": 50000.00,
+      "currency": "RUB",
+      "rawPayload": "{\"brokerLine\":0,\"comment\":\"sourceOrder is required; 0 is valid; negative values are rejected by Bean Validation (REST and HTML multipart)\"}"
+    },
+    {
+      "sourceOperationId": "demo-001",
+      "sourceOrder": 1,
+      "occurredAt": "2026-01-01T09:00:00Z",
+      "type": "DEPOSIT",
+      "amount": 100000.00,
+      "currency": "RUB",
+      "rawPayload": "{\"brokerLine\":1,\"comment\":\"initial funding\"}"
+    },
+    {
+      "sourceOperationId": "demo-002",
+      "sourceOrder": 2,
+      "occurredAt": "2026-01-02T09:00:00Z",
+      "type": "BUY",
+      "instrumentId": "00000000-0000-0000-0000-000000000002",
+      "quantity": 10,
+      "unitPrice": 1000.00,
+      "fee": 0,
+      "currency": "RUB",
+      "rawPayload": "{\"brokerLine\":2,\"ticker\":\"REPLACE_ME\"}"
+    }
+  ]
+}

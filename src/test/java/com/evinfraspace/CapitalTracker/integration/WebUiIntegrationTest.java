@@ -219,7 +219,6 @@ class WebUiIntegrationTest {
 						.param("type", "DEPOSIT")
 						.param("amount", "1000")
 						.param("currency", "RUB")
-						.param("source", "MANUAL")
 						.param("externalId", "ui-dep-1"))
 				.andExpect(status().is3xxRedirection())
 				.andExpect(redirectedUrl("/operations"));
@@ -230,13 +229,43 @@ class WebUiIntegrationTest {
 						.param("occurredAt", "2024-07-01T11:00:00")
 						.param("type", "WITHDRAWAL")
 						.param("amount", "5000")
-						.param("currency", "RUB")
-						.param("source", "MANUAL"))
+						.param("currency", "RUB"))
 				.andExpect(status().isOk())
 				.andExpect(view().name("operations"))
 				.andExpect(model().attributeExists("errorMessage"))
 				.andExpect(model().attribute("errorCode", "INSUFFICIENT_CASH"))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("INSUFFICIENT_CASH")));
+	}
+
+	@Test
+	void htmlOperationForm_hasNoSourceSelect_andSavesAsManual() throws Exception {
+		UUID accountId = createAccount("Manual Form", "OTHER", "RUB");
+
+		mockMvc.perform(get("/operations"))
+				.andExpect(status().isOk())
+				.andExpect(content().string(org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.containsString("name=\"source\""))))
+				.andExpect(content().string(org.hamcrest.Matchers.not(
+						org.hamcrest.Matchers.containsString("id=\"source\""))));
+
+		mockMvc.perform(post("/operations")
+						.contentType(MediaType.APPLICATION_FORM_URLENCODED)
+						.param("accountId", accountId.toString())
+						.param("occurredAt", "2024-08-01T10:00:00")
+						.param("type", "DEPOSIT")
+						.param("amount", "1500")
+						.param("currency", "RUB")
+						.param("externalId", "html-manual-1"))
+				.andExpect(status().is3xxRedirection())
+				.andExpect(redirectedUrl("/operations"));
+
+		MvcResult list = mockMvc.perform(get("/api/operations")
+						.param("accountId", accountId.toString()))
+				.andExpect(status().isOk())
+				.andReturn();
+		JsonNode ops = objectMapper.readTree(list.getResponse().getContentAsString());
+		assertThat(ops.get(0).get("source").asText()).isEqualTo("MANUAL");
+		assertThat(ops.get(0).get("externalId").asText()).isEqualTo("html-manual-1");
 	}
 
 	@Test
@@ -381,7 +410,6 @@ class WebUiIntegrationTest {
 						.param("type", "WITHDRAWAL")
 						.param("amount", "5000")
 						.param("currency", "RUB")
-						.param("source", "MANUAL")
 						.param("externalId", "keep-wd"))
 				.andExpect(status().isOk())
 				.andExpect(view().name("operations"))
@@ -499,7 +527,6 @@ class WebUiIntegrationTest {
 						.param("type", "DEPOSIT")
 						.param("amount", "2500")
 						.param("currency", "RUB")
-						.param("source", "MANUAL")
 						.param("externalId", "tz-dep"))
 				.andExpect(status().is3xxRedirection());
 

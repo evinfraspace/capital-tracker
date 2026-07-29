@@ -13,7 +13,6 @@ import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
 import com.evinfraspace.CapitalTracker.common.CurrencyCode;
 import com.evinfraspace.CapitalTracker.common.error.DomainException;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentService;
-import com.evinfraspace.CapitalTracker.operation.OperationSource;
 import com.evinfraspace.CapitalTracker.operation.OperationType;
 import com.evinfraspace.CapitalTracker.operation.PortfolioOperationService;
 
@@ -50,7 +49,6 @@ public class OperationPageController {
 			OperationForm form = new OperationForm();
 			form.setType(OperationType.DEPOSIT);
 			form.setCurrency(CurrencyCode.RUB);
-			form.setSource(OperationSource.MANUAL);
 			form.setOccurredAt(dateTimeSupport.nowLocal());
 			model.addAttribute("form", form);
 		}
@@ -87,7 +85,6 @@ public class OperationPageController {
 		model.addAttribute("instruments", instrumentService.findAll());
 		model.addAttribute("types", OperationType.values());
 		model.addAttribute("currencies", CurrencyCode.values());
-		model.addAttribute("sources", OperationSource.values());
 		model.addAttribute("timeZoneId", dateTimeSupport.zoneDisplayName());
 	}
 }

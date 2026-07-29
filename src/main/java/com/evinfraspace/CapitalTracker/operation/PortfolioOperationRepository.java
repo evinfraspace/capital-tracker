@@ -1,6 +1,7 @@
 package com.evinfraspace.CapitalTracker.operation;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -11,12 +12,28 @@ import org.springframework.data.repository.query.Param;
 
 public interface PortfolioOperationRepository extends JpaRepository<PortfolioOperation, UUID> {
 
-	Optional<PortfolioOperation> findByAccountIdAndExternalId(UUID accountId, String externalId);
+	Optional<PortfolioOperation> findByAccountIdAndSourceAndExternalId(
+			UUID accountId,
+			OperationSource source,
+			String externalId
+	);
+
+	List<PortfolioOperation> findByAccountIdAndSourceAndExternalIdIn(
+			UUID accountId,
+			OperationSource source,
+			Collection<String> externalIds
+	);
 
 	@Query("""
 			select o from PortfolioOperation o
 			where o.accountId = :accountId
-			order by o.occurredAt asc, o.createdAt asc, o.id asc
+			order by o.occurredAt asc,
+			         case when o.sourceOrder is null then 1 else 0 end asc,
+			         o.sourceOrder asc,
+			         case when o.externalId is null then 1 else 0 end asc,
+			         o.externalId asc,
+			         o.createdAt asc,
+			         o.id asc
 			""")
 	List<PortfolioOperation> findAllByAccountIdOrdered(@Param("accountId") UUID accountId);
 
@@ -24,7 +41,13 @@ public interface PortfolioOperationRepository extends JpaRepository<PortfolioOpe
 			select o from PortfolioOperation o
 			where o.accountId = :accountId
 			  and o.occurredAt <= :asOf
-			order by o.occurredAt asc, o.createdAt asc, o.id asc
+			order by o.occurredAt asc,
+			         case when o.sourceOrder is null then 1 else 0 end asc,
+			         o.sourceOrder asc,
+			         case when o.externalId is null then 1 else 0 end asc,
+			         o.externalId asc,
+			         o.createdAt asc,
+			         o.id asc
 			""")
 	List<PortfolioOperation> findAllByAccountUpTo(
 			@Param("accountId") UUID accountId,
@@ -36,7 +59,13 @@ public interface PortfolioOperationRepository extends JpaRepository<PortfolioOpe
 			where o.accountId = :accountId
 			  and o.occurredAt > :fromExclusive
 			  and o.occurredAt <= :toInclusive
-			order by o.occurredAt asc, o.createdAt asc
+			order by o.occurredAt asc,
+			         case when o.sourceOrder is null then 1 else 0 end asc,
+			         o.sourceOrder asc,
+			         case when o.externalId is null then 1 else 0 end asc,
+			         o.externalId asc,
+			         o.createdAt asc,
+			         o.id asc
 			""")
 	List<PortfolioOperation> findAllByAccountInPeriod(
 			@Param("accountId") UUID accountId,
@@ -58,4 +87,6 @@ public interface PortfolioOperationRepository extends JpaRepository<PortfolioOpe
 			@Param("fromInclusive") Instant fromInclusive,
 			@Param("toInclusive") Instant toInclusive
 	);
+
+	long countByAccountId(UUID accountId);
 }

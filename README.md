@@ -23,7 +23,7 @@ Backend MVP и локальный web-интерфейс для учёта ин�
 Модульный монолит с группировкой по функциональности:
 
 ```text
-account / instrument / operation / marketprice / portfolio / common / web
+account / instrument / operation / operationimport / marketprice / portfolio / common / web
 ```
 
 * REST-контроллеры не содержат финансовых расчётов и продолжают отдавать JSON.
@@ -46,7 +46,45 @@ account / instrument / operation / marketprice / portfolio / common / web
 * Операции самой даты `from` уже входят в стартовую стоимость и не считаются потоком после начала периода.
 * Цена: ровно одна запись на `(instrument_id, price_date)`; при оценке берётся последняя с `priceDate` ≤ даты оценки; иначе ошибка `MISSING_MARKET_PRICE`.
 * Уникальность инструмента: `(ticker, currency)`.
-* Идемпотентность импорта операций: `(account_id, external_id)`.
+* Идемпотентность импортированных операций: `(account_id, source, external_id)`.
+
+### Универсальный пакетный импорт
+
+Модуль `operationimport` принимает уже нормализованные операции и не знает форматов API брокеров.
+
+Поток: `NormalizedImportBatch` → preview (сессия + строки, без `PortfolioOperation`) → confirm (повторная валидация под блокировками, атомарное сохранение).
+
+* Один пакет = один `BrokerAccount` + один `source`.
+* Дедупликация: `accountId + source + sourceOperationId` (`externalId`).
+* Единый порядок timeline (preview, confirm, repository, расчёты портфеля):
+
+  ```text
+  occurredAt → sourceOrder (nulls last) → externalId (nulls last) → createdAt → id
+  ```
+
+* `sourceOrder` **обязателен** в Generic JSON (`@NotNull`, `@Min(0)`); значение `0` допустимо. Поле **не обязательно уникально**; при одинаковых `occurredAt` и `sourceOrder` окончательный tie-breaker — `sourceOperationId` / `externalId`. Отрицательный `sourceOrder` отклоняется Bean Validation.
+* HTML multipart (`POST /imports/preview`) после `ObjectMapper.readValue` прогоняет те же Jakarta Bean Validation правила, что REST (`@Valid` на `ImportPreviewRequest`). Нарушения возвращаются как ошибка файла `INVALID_IMPORT_FILE` на странице `/imports` без HTTP 500 и **без** создания import session / items / portfolio operations.
+* Структурно некорректный или пустой JSON-файл тоже отклоняется до application service и не создаёт импортную сессию.
+* Ручные операции (HTML `/operations` и `POST /api/operations`) всегда сохраняют `source = MANUAL`. Выбор брокерского источника в форме убран; брокерский `source` в публичном REST отклоняется.
+* Public Generic JSON (REST и `/imports`) всегда создаёт `source = GENERIC_JSON`. Источник назначается сервером; на `/imports` нет выбора source. Клиент не может подставить `T_INVESTMENTS` / `SBER_INVESTMENTS` через JSON API или multipart; будущие брокерские адаптеры вызывают application service напрямую со своим источником.
+* Список импортов (`GET /api/operation-imports` и страница `/imports`) сортируется стабильно: `createdAt DESC, id DESC`. Ответ — **summary** без `items`, с пагинацией `page`/`size` (default 20, max 100). Подробности со строками — только `GET /api/operation-imports/{batchId}` и UI при открытии сессии.
+* FK (миграция V4): `portfolio_operation.import_batch_id` → `operation_import_batch`; `operation_import_item.created_portfolio_operation_id` → `portfolio_operation`.
+* `saveAll` используется для единого application-level сохранения; Hibernate JDBC batching (`hibernate.jdbc.batch_size=50`, `order_inserts`/`order_updates`) уменьшает число сетевых round-trips к PostgreSQL. Это не один SQL INSERT на весь пакет.
+* Дубли не блокируют confirm; сохраняются только `NEW`. Пакет из одних дублей — успешный no-op.
+* Лимит размера: `capital-tracker.import.max-batch-size` (по умолчанию 5000).
+* Пример JSON: [docs/import/sample-normalized-operations.json](docs/import/sample-normalized-operations.json).
+
+REST:
+
+```http
+POST /api/operation-imports/preview
+GET  /api/operation-imports/{batchId}
+POST /api/operation-imports/{batchId}/confirm
+GET  /api/operation-imports?accountId=&source=&status=&createdFrom=&createdTo=&page=0&size=20
+POST /api/operation-imports/{batchId}/cancel
+```
+
+Web UI: `/imports` — загрузка `.json` (источник фиксирован: GENERIC_JSON), preview-таблица, подтверждение; список последних 20 сессий из БД без загрузки всех items. Multipart использует ту же Bean Validation, что REST.
 
 ### Часовой пояс
 
@@ -160,6 +198,7 @@ docker compose up -d
 | `/accounts` | Список и создание брокерских счетов |
 | `/instruments` | Список и создание инструментов |
 | `/operations` | Список и создание операций |
+| `/imports` | Пакетный импорт нормализованных операций (GENERIC_JSON) |
 | `/market-prices` | Список и создание рыночных цен |
 
 HTML-страницы ошибок: `404`, `409`, `500` (без stack trace).
@@ -236,6 +275,11 @@ GET /api/portfolio/history?accountId=...&from=YYYY-MM-DD&to=YYYY-MM-DD&interval=
 | POST | `/api/operations` | Создать операцию |
 | GET | `/api/operations` | Список/фильтр (`accountId`, `type`, `from`, `to`) |
 | GET | `/api/operations/{id}` | Операция по id |
+| POST | `/api/operation-imports/preview` | Preview нормализованного пакета |
+| GET | `/api/operation-imports` | Список импортных сессий |
+| GET | `/api/operation-imports/{id}` | Импортная сессия |
+| POST | `/api/operation-imports/{id}/confirm` | Подтвердить импорт |
+| POST | `/api/operation-imports/{id}/cancel` | Отменить неподтверждённую сессию |
 | POST | `/api/market-prices` | Сохранить цену |
 | GET | `/api/market-prices` | Список/фильтр |
 | GET | `/api/portfolio/value` | Стоимость на дату |
@@ -292,22 +336,34 @@ curl -s "http://localhost:8080/api/portfolio/change?accountId=ACCOUNT_ID&from=20
 
 # 8. История (дневные точки)
 curl -s "http://localhost:8080/api/portfolio/history?accountId=ACCOUNT_ID&from=2024-01-10&to=2024-01-15&interval=DAY"
+
+# Универсальный импорт (подставьте ACCOUNT_ID и INSTRUMENT_ID)
+curl -s -X POST http://localhost:8080/api/operation-imports/preview ^
+  -H "Content-Type: application/json" ^
+  -d "{\"accountId\":\"ACCOUNT_ID\",\"operations\":[{\"sourceOperationId\":\"demo-001\",\"sourceOrder\":1,\"occurredAt\":\"2026-01-01T09:00:00Z\",\"type\":\"DEPOSIT\",\"amount\":100000,\"currency\":\"RUB\"},{\"sourceOperationId\":\"demo-002\",\"sourceOrder\":2,\"occurredAt\":\"2026-01-02T09:00:00Z\",\"type\":\"BUY\",\"instrumentId\":\"INSTRUMENT_ID\",\"quantity\":10,\"unitPrice\":1000,\"fee\":0,\"currency\":\"RUB\"}]}"
+
+curl -s "http://localhost:8080/api/operation-imports?page=0&size=20"
+curl -s -X POST http://localhost:8080/api/operation-imports/BATCH_ID/confirm
 ```
 
 Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](docs/postman/CapitalTracker-MVP.postman_collection.json).
+
+Подробнее про импорт: см. раздел «Универсальный пакетный импорт» выше и [docs/import/sample-normalized-operations.json](docs/import/sample-normalized-operations.json).
 
 ## Ограничения MVP
 
 * Нет мультивалютной конвертации (расчёты в базовой валюте счёта).
 * Нет пользователей/авторизации.
-* Нет импорта Т-Инвестиций / СберИнвестиций и автокотировок.
+* Нет импорта Т-Инвестиций / СберИнвестиций и автокотировок (есть универсальный слой `operationimport` + вход GENERIC_JSON; брокерские адаптеры ещё не подключены).
 * Нет TWR/XIRR, FIFO и налогового учёта по НК РФ.
 * Нет маржинальной торговли и коротких позиций (cash ≥ 0, quantity ≥ 0 на всей временной линии).
 * Web UI — локальный MVP без сложного дизайна; редактирование/удаление записей не реализовано.
+* Нет отката уже подтверждённого импорта; нет редактирования подтверждённых импортных сессий.
 
 ## Следующий этап
 
-1. Импорт операций брокера с дедупликацией по `externalId` + `source`.
-2. Загрузка дневных котировок.
-3. Мультивалютность и валюта оценки.
-4. Аутентификация и изоляция данных пользователя.
+1. Адаптер Т-Инвестиций: HTTP-клиент, токены, маппинг FIGI/ISIN → `instrumentId`, стабильный `sourceOperationId`.
+2. Парсер отчётов СберИнвестиций → `NormalizedImportBatch`.
+3. Загрузка дневных котировок.
+4. Мультивалютность и валюта оценки.
+5. Аутентификация и изоляция данных пользователя.

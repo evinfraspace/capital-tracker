@@ -1,13 +1,14 @@
 {
   "info": {
     "name": "CapitalTracker MVP",
-    "description": "Sequential MVP scenario: account → deposit → instrument → buy → market price → portfolio value/change",
+    "description": "Sequential MVP scenario: account → deposit → instrument → buy → market price → portfolio value/change. Manual ops always MANUAL; Generic JSON always GENERIC_JSON; sourceOrder required (≥0). Import list: createdAt DESC, id DESC.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:8080" },
     { "key": "accountId", "value": "" },
-    { "key": "instrumentId", "value": "" }
+    { "key": "instrumentId", "value": "" },
+    { "key": "importBatchId", "value": "" }
   ],
   "item": [
     {
@@ -111,6 +112,52 @@
       "request": {
         "method": "GET",
         "url": "{{baseUrl}}/api/portfolio/history?accountId={{accountId}}&from=2024-01-10&to=2024-01-15&interval=DAY"
+      }
+    },
+    {
+      "name": "9. Import preview (GENERIC_JSON)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const json = pm.response.json();",
+              "pm.collectionVariables.set('importBatchId', json.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "description": "Public Generic JSON always sets source=GENERIC_JSON. sourceOrder is required (integer ≥ 0; 0 allowed; duplicates allowed — tie-break via sourceOperationId). Do not send broker source.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"accountId\": \"{{accountId}}\",\n  \"operations\": [\n    {\n      \"sourceOperationId\": \"demo-000\",\n      \"sourceOrder\": 0,\n      \"occurredAt\": \"2026-01-01T08:00:00Z\",\n      \"type\": \"DEPOSIT\",\n      \"amount\": 50000.00,\n      \"currency\": \"RUB\"\n    },\n    {\n      \"sourceOperationId\": \"demo-001\",\n      \"sourceOrder\": 1,\n      \"occurredAt\": \"2026-01-01T09:00:00Z\",\n      \"type\": \"DEPOSIT\",\n      \"amount\": 100000.00,\n      \"currency\": \"RUB\"\n    },\n    {\n      \"sourceOperationId\": \"demo-002\",\n      \"sourceOrder\": 2,\n      \"occurredAt\": \"2026-01-02T09:00:00Z\",\n      \"type\": \"BUY\",\n      \"instrumentId\": \"{{instrumentId}}\",\n      \"quantity\": 10,\n      \"unitPrice\": 1000.00,\n      \"fee\": 0,\n      \"currency\": \"RUB\"\n    }\n  ]\n}"
+        },
+        "url": "{{baseUrl}}/api/operation-imports/preview"
+      }
+    },
+    {
+      "name": "10. Import get batch",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/operation-imports/{{importBatchId}}"
+      }
+    },
+    {
+      "name": "11. Import confirm",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/operation-imports/{{importBatchId}}/confirm"
+      }
+    },
+    {
+      "name": "12. Import list (summaries, paginated)",
+      "request": {
+        "method": "GET",
+        "description": "Stable order: createdAt DESC, id DESC. Filters: accountId, source, status, createdFrom, createdTo.",
+        "url": "{{baseUrl}}/api/operation-imports?accountId={{accountId}}&page=0&size=20"
       }
     }
   ]

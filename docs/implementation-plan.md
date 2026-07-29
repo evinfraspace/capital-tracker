@@ -9,6 +9,7 @@
 | `account` | Брокерские счета |
 | `instrument` | Ценные бумаги и инструменты |
 | `operation` | Портфельные операции + валидация по типу |
+| `operationimport` | Универсальный пакетный импорт (preview → confirm) |
 | `marketprice` | Дневные рыночные цены |
 | `portfolio` | Расчёт стоимости и изменения портфеля; проверка временной линии |
 | `common` | Валюта, деньги, ошибки API |
@@ -35,7 +36,7 @@
 **Уникальность тикера:** `(ticker, currency)` — один тикер может существовать в разных валютах; глобальная уникальность тикера не требуется.
 
 ### PortfolioOperation
-`id`, `account`, `instrument?`, `occurredAt` (UTC Instant), `type`, `quantity?`, `unitPrice?`, `amount`, `fee`, `currency`, `externalId?`, `source` (по умолчанию `MANUAL`), `createdAt`.
+`id`, `account`, `instrument?`, `occurredAt` (UTC Instant), `type`, `quantity?`, `unitPrice?`, `amount`, `fee`, `currency`, `externalId?`, `source` (публичное создание всегда `MANUAL`), `createdAt`.
 
 Типы: `DEPOSIT`, `WITHDRAWAL`, `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `FEE`, `TAX`, `REDEMPTION`.
 
@@ -45,26 +46,34 @@
 
 **`fee`:** только для `BUY`, `SELL`, `DIVIDEND`, `COUPON`, `REDEMPTION`. Для `DEPOSIT` / `WITHDRAWAL` / `FEE` / `TAX` — `null` или `0`.
 
-**Идемпотентность импорта:** уникальность `(account_id, external_id)` при непустом `external_id`.
+**Идемпотентность импорта:** уникальность `(account_id, source, external_id)` при непустом `external_id`.
+Для импорта: обязательный `sourceOrder` (≥ 0, может быть 0 и неуникальным) и опциональный `importBatchId`.
+
+### OperationImportBatch / OperationImportItem
+Сессия preview/confirm и строки пакета. Статусы batch: `PREVIEWED` / `CONFIRMED` / `FAILED` / `CANCELLED`.
+Статусы строк: `NEW` / `DUPLICATE` / `INVALID` / `CONFLICT` / `IMPORTED`.
+
+Миграции: `V1__init_schema.sql`, `V2__harden_market_price_uniqueness.sql`, `V3__operation_import.sql`.
 
 ### MarketPrice
 `id`, `instrument`, `priceDate` (LocalDate), `price`, `currency`, `source`.
 
 Уникальность: `(instrument_id, price_date)` — одна итоговая цена на дату; `source` информационный.
-Миграции: `V1__init_schema.sql`, `V2__harden_market_price_uniqueness.sql`.
 
 ## 3. Структура пакетов
 
 ```text
 com.evinfraspace.CapitalTracker
-├── CapitalTrackerApplication
-├── account/
-├── instrument/
-├── operation/
-├── marketprice/
-├── portfolio/
-└── common/
-    └── error/
+    ├── CapitalTrackerApplication
+    ├── account/
+    ├── instrument/
+    ├── operation/
+    ├── operationimport/
+    ├── marketprice/
+    ├── portfolio/
+    ├── web/
+    └── common/
+        └── error/
 ```
 
 ## 4. Последовательность реализации
@@ -78,6 +87,7 @@ com.evinfraspace.CapitalTracker
 7. Интеграционные тесты (Testcontainers + PostgreSQL 16).
 8. README, Postman, `mvnw clean test`.
 9. Усиление инвариантов: сумма BUY/SELL, fee, cash ≥ 0, полная timeline, уникальность цены, доменные исключения.
+10. Универсальный импорт операций (`operationimport`): preview/confirm, GENERIC_JSON, UI `/imports`.
 
 ## 5. Принятые упрощения
 
@@ -116,7 +126,27 @@ com.evinfraspace.CapitalTracker
 
 ### Временная линия (`PortfolioTimelineValidator`)
 
-Перед `save` новой операции: merge + sort (`occurredAt`, `createdAt`, `id`) + replay; cash ≥ 0 и qty ≥ 0 после каждого шага. Проверка и сохранение в одной транзакции.
+Перед `save` новой операции или пакета: merge + sort
+(`occurredAt` → `sourceOrder` nulls last → `externalId` nulls last → `createdAt` → `id`)
++ replay; cash ≥ 0 и qty ≥ 0 после каждого шага. Preview и confirm используют те же поля порядка,
+что будут сохранены. `sourceOrder` в Generic JSON обязателен (≥ 0, включая 0) и не обязан быть
+уникальным; `sourceOperationId`/`externalId` — окончательный tie-breaker. Отрицательный или
+отсутствующий `sourceOrder` отклоняется Bean Validation (REST → `VALIDATION_ERROR`; HTML multipart →
+`INVALID_IMPORT_FILE` на `/imports`) **до** создания import session. Multipart после десериализации
+JSON через `ObjectMapper` прогоняет те же Jakarta Validation правила, что `@Valid` на REST.
+Атрибуция timeline-ошибок
+импорта использует тот же `TIMELINE_ORDER`. Проверка и сохранение в одной транзакции.
+
+Generic JSON REST/HTML всегда ставит `GENERIC_JSON` (клиент не подделывает брокерский source;
+на `/imports` выбор source убран, источник только серверный).
+Ручные операции (HTML/REST) всегда `MANUAL`; брокерские источники — только через внутренний
+application service адаптеров.
+Список импортов — summary + pagination, порядок `createdAt DESC, id DESC`; details со строками — по `batchId`.
+V4 добавляет FK на `import_batch_id` и `created_portfolio_operation_id`.
+Hibernate JDBC batching уменьшает round-trips при `saveAll` (не один INSERT на пакет).
+
+Остаётся до адаптера Т-Инвестиций: HTTP-клиент, токены, FIGI/ISIN → `instrumentId`, стабильный
+`sourceOperationId`/`sourceOrder` из API брокера.
 
 ### Стоимость на дату
 
@@ -161,5 +191,6 @@ residualMarketAndTradingResult =
 - [x] Интеграционный сценарий MVP (100k → BUY → цена 1100 → value 101k, result 1k).
 - [x] Второй сценарий с комиссией/доходом/выводом.
 - [x] Инварианты: amount, fee, cash, timeline, market price uniqueness.
+- [x] Универсальный импорт: preview не пишет операции; confirm атомарный и идемпотентный.
 - [x] `.\mvnw.cmd clean test` успешен (при доступном Docker).
 - [x] README и Postman описывают запуск и сценарий.

@@ -1,0 +1,744 @@
+package com.evinfraspace.CapitalTracker.operationimport;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.evinfraspace.CapitalTracker.account.BrokerAccount;
+import com.evinfraspace.CapitalTracker.account.BrokerAccountService;
+import com.evinfraspace.CapitalTracker.common.MoneyMath;
+import com.evinfraspace.CapitalTracker.common.error.DomainException;
+import com.evinfraspace.CapitalTracker.common.error.DomainExceptions;
+import com.evinfraspace.CapitalTracker.config.CapitalTrackerProperties;
+import com.evinfraspace.CapitalTracker.instrument.Instrument;
+import com.evinfraspace.CapitalTracker.instrument.InstrumentRepository;
+import com.evinfraspace.CapitalTracker.operation.OperationSource;
+import com.evinfraspace.CapitalTracker.operation.OperationValidator;
+import com.evinfraspace.CapitalTracker.operation.PortfolioOperation;
+import com.evinfraspace.CapitalTracker.operation.PortfolioOperationRepository;
+import com.evinfraspace.CapitalTracker.operation.dto.CreateOperationRequest;
+import com.evinfraspace.CapitalTracker.operationimport.dto.ImportBatchResponse;
+import com.evinfraspace.CapitalTracker.operationimport.dto.OperationImportBatchSummary;
+import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator;
+import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator.TimelineFailure;
+import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator.TimelineFailureKind;
+
+/**
+ * Universal batch import application service.
+ *
+ * <p>Broker adapters convert external data into {@link NormalizedImportBatch} and call this
+ * service directly. Preview never creates {@link PortfolioOperation}; confirm re-validates
+ * under account + batch locks and persists atomically.
+ *
+ * <p>Timeline order (preview, confirm, and persisted history) is always
+ * {@link PortfolioTimelineValidator#TIMELINE_ORDER}:
+ * occurredAt → sourceOrder (nulls last) → externalId (nulls last) → createdAt → id.
+ * {@code sourceOrder} need not be unique; {@code sourceOperationId}/{@code externalId} is the
+ * final stable tie-breaker.
+ */
+@Service
+public class OperationImportService {
+
+	private final OperationImportBatchRepository batchRepository;
+	private final OperationImportItemRepository itemRepository;
+	private final PortfolioOperationRepository operationRepository;
+	private final InstrumentRepository instrumentRepository;
+	private final BrokerAccountService accountService;
+	private final PortfolioTimelineValidator timelineValidator;
+	private final CapitalTrackerProperties properties;
+
+	public OperationImportService(
+			OperationImportBatchRepository batchRepository,
+			OperationImportItemRepository itemRepository,
+			PortfolioOperationRepository operationRepository,
+			InstrumentRepository instrumentRepository,
+			BrokerAccountService accountService,
+			PortfolioTimelineValidator timelineValidator,
+			CapitalTrackerProperties properties
+	) {
+		this.batchRepository = batchRepository;
+		this.itemRepository = itemRepository;
+		this.operationRepository = operationRepository;
+		this.instrumentRepository = instrumentRepository;
+		this.accountService = accountService;
+		this.timelineValidator = timelineValidator;
+		this.properties = properties;
+	}
+
+	@Transactional
+	public ImportBatchResponse preview(NormalizedImportBatch normalized) {
+		Objects.requireNonNull(normalized, "normalized batch is required");
+		if (normalized.source() == null) {
+			throw DomainExceptions.badRequest("INVALID_IMPORT_SOURCE", "Import source is required");
+		}
+		if (normalized.source() == OperationSource.MANUAL) {
+			throw DomainExceptions.badRequest(
+					"INVALID_IMPORT_SOURCE",
+					"MANUAL is not a valid import source; use GENERIC_JSON or a broker source"
+			);
+		}
+
+		List<NormalizedImportOperation> operations = normalized.operations() == null
+				? List.of()
+				: List.copyOf(normalized.operations());
+		int maxSize = properties.getImport().getMaxBatchSize();
+		if (operations.size() > maxSize) {
+			throw DomainExceptions.importBatchTooLarge(operations.size(), maxSize);
+		}
+		if (operations.isEmpty()) {
+			throw DomainExceptions.badRequest("IMPORT_BATCH_EMPTY", "Import batch must contain at least one operation");
+		}
+
+		BrokerAccount account = accountService.requireAccount(normalized.accountId());
+		Instant now = Instant.now();
+		OperationImportBatch batch = new OperationImportBatch(
+				UUID.randomUUID(),
+				account.getId(),
+				normalized.source(),
+				ImportBatchStatus.PREVIEWED,
+				now
+		);
+		batch.setTotalItems(operations.size());
+
+		Map<UUID, Instrument> instruments = loadInstruments(operations);
+		Set<String> existingExternalIds = loadExistingExternalIds(account.getId(), normalized.source(), operations);
+
+		List<OperationImportItem> items = new ArrayList<>(operations.size());
+		Map<String, Integer> firstSeenRow = new HashMap<>();
+		int rowNumber = 1;
+		for (NormalizedImportOperation op : operations) {
+			OperationImportItem item = buildItem(batch.getId(), rowNumber, op);
+			classifyRow(item, account, instruments, existingExternalIds, firstSeenRow);
+			items.add(item);
+			rowNumber++;
+		}
+
+		applyTimelineValidation(account.getId(), batch, items);
+		refreshBatchCounters(batch, items);
+		batchRepository.save(batch);
+		itemRepository.saveAll(items);
+		return toResponse(batch, items, instruments);
+	}
+
+	/**
+	 * Confirm a previously previewed batch. Re-validates under locks; does not trust preview state.
+	 * Already confirmed batches return the existing result (idempotent).
+	 *
+	 * <p>Candidates are built with the final {@code source}, {@code externalId}, {@code sourceOrder},
+	 * {@code createdAt}, and {@code id} before timeline validation, then persisted unchanged.
+	 */
+	@Transactional
+	public ImportBatchResponse confirm(UUID batchId) {
+		OperationImportBatch batch = batchRepository.findByIdForUpdate(batchId)
+				.orElseThrow(() -> DomainExceptions.importBatchNotFound(batchId));
+
+		if (batch.getStatus() == ImportBatchStatus.CONFIRMED) {
+			return getById(batchId);
+		}
+		if (batch.getStatus() == ImportBatchStatus.CANCELLED) {
+			throw DomainExceptions.importBatchNotConfirmable("Import batch is cancelled: " + batchId);
+		}
+		if (batch.getStatus() == ImportBatchStatus.FAILED) {
+			throw DomainExceptions.importBatchNotConfirmable("Import batch is failed: " + batchId);
+		}
+		if (batch.getStatus() != ImportBatchStatus.PREVIEWED) {
+			throw DomainExceptions.importBatchNotConfirmable("Import batch is not confirmable: " + batchId);
+		}
+
+		BrokerAccount account = accountService.requireAccountForUpdate(batch.getAccountId());
+		List<OperationImportItem> items = itemRepository.findByBatchIdOrderByRowNumberAsc(batchId);
+
+		Map<UUID, Instrument> instruments = loadInstrumentsFromItems(items);
+		Set<String> existingExternalIds = loadExistingExternalIdsFromItems(
+				account.getId(),
+				batch.getSource(),
+				items
+		);
+
+		Map<String, Integer> firstSeenRow = new HashMap<>();
+		for (OperationImportItem item : items) {
+			if (item.getStatus() == ImportItemStatus.IMPORTED) {
+				continue;
+			}
+			item.clearError();
+			item.setCreatedPortfolioOperationId(null);
+			reclassifyStoredItem(item, account, instruments, existingExternalIds, firstSeenRow);
+		}
+
+		List<OperationImportItem> newItems = items.stream()
+				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
+				.toList();
+
+		Instant createdAt = Instant.now();
+		List<PortfolioOperation> toSave = new ArrayList<>(newItems.size());
+		Map<UUID, OperationImportItem> byOperationId = new LinkedHashMap<>();
+		for (OperationImportItem item : newItems) {
+			UUID operationId = UUID.randomUUID();
+			PortfolioOperation operation = toPortfolioOperation(
+					operationId,
+					account.getId(),
+					batch,
+					item,
+					createdAt
+			);
+			toSave.add(operation);
+			byOperationId.put(operationId, item);
+		}
+
+		List<PortfolioOperation> existing = operationRepository.findAllByAccountIdOrdered(account.getId());
+		List<PortfolioOperation> merged = new ArrayList<>(existing.size() + toSave.size());
+		merged.addAll(existing);
+		merged.addAll(toSave);
+
+		TimelineFailure failure = timelineValidator.findFirstFailure(merged);
+		if (failure != null) {
+			attributeTimelineFailure(failure, byOperationId, toSave);
+		}
+
+		refreshBatchCounters(batch, items);
+
+		if (!batch.isConfirmable()) {
+			batch.setErrorCode("IMPORT_BATCH_NOT_CONFIRMABLE");
+			batch.setErrorMessage("Import batch has invalid or conflicting rows; no operations were saved");
+			batchRepository.save(batch);
+			itemRepository.saveAll(items);
+			return toResponse(batch, items, instruments);
+		}
+
+		for (Map.Entry<UUID, OperationImportItem> entry : byOperationId.entrySet()) {
+			OperationImportItem item = entry.getValue();
+			item.setStatus(ImportItemStatus.IMPORTED);
+			item.setCreatedPortfolioOperationId(entry.getKey());
+			item.clearError();
+		}
+
+		if (!toSave.isEmpty()) {
+			operationRepository.saveAll(toSave);
+		}
+
+		batch.setStatus(ImportBatchStatus.CONFIRMED);
+		batch.setConfirmedAt(createdAt);
+		batch.setConfirmable(false);
+		batch.setErrorCode(null);
+		batch.setErrorMessage(null);
+		refreshBatchCounters(batch, items);
+		batchRepository.save(batch);
+		itemRepository.saveAll(items);
+
+		return toResponse(batch, items, instruments);
+	}
+
+	@Transactional
+	public ImportBatchResponse cancel(UUID batchId) {
+		OperationImportBatch batch = batchRepository.findByIdForUpdate(batchId)
+				.orElseThrow(() -> DomainExceptions.importBatchNotFound(batchId));
+		if (batch.getStatus() == ImportBatchStatus.CONFIRMED) {
+			throw DomainExceptions.conflict(
+					"IMPORT_BATCH_ALREADY_CONFIRMED",
+					"Confirmed import batch cannot be cancelled: " + batchId
+			);
+		}
+		if (batch.getStatus() == ImportBatchStatus.CANCELLED) {
+			return getById(batchId);
+		}
+		batch.setStatus(ImportBatchStatus.CANCELLED);
+		batch.setConfirmable(false);
+		batchRepository.save(batch);
+		return getById(batchId);
+	}
+
+	@Transactional(readOnly = true)
+	public ImportBatchResponse getById(UUID batchId) {
+		OperationImportBatch batch = batchRepository.findById(batchId)
+				.orElseThrow(() -> DomainExceptions.importBatchNotFound(batchId));
+		List<OperationImportItem> items = itemRepository.findByBatchIdOrderByRowNumberAsc(batchId);
+		Map<UUID, Instrument> instruments = loadInstrumentsFromItems(items);
+		return toResponse(batch, items, instruments);
+	}
+
+	@Transactional(readOnly = true)
+	public Page<OperationImportBatchSummary> searchSummaries(
+			UUID accountId,
+			OperationSource source,
+			ImportBatchStatus status,
+			Instant createdFrom,
+			Instant createdTo,
+			Pageable pageable
+	) {
+		Page<OperationImportBatch> page = batchRepository.search(
+				accountId, source, status, createdFrom, createdTo, pageable
+		);
+		Set<UUID> accountIds = page.getContent().stream()
+				.map(OperationImportBatch::getAccountId)
+				.collect(Collectors.toSet());
+		Map<UUID, String> names = accountService.namesByIds(accountIds);
+		return page.map(batch -> OperationImportBatchSummary.from(
+				batch,
+				names.getOrDefault(batch.getAccountId(), null)
+		));
+	}
+
+	private void classifyRow(
+			OperationImportItem item,
+			BrokerAccount account,
+			Map<UUID, Instrument> instruments,
+			Set<String> existingExternalIds,
+			Map<String, Integer> firstSeenRow
+	) {
+		if (item.getSourceOperationId() == null || item.getSourceOperationId().isBlank()) {
+			item.markError(ImportItemStatus.INVALID, ImportErrorCodes.MISSING_SOURCE_OPERATION_ID,
+					"sourceOperationId is required");
+			return;
+		}
+		if (item.getSourceOrder() < 0) {
+			item.markError(ImportItemStatus.INVALID, ImportErrorCodes.INVALID_SOURCE_ORDER,
+					"sourceOrder must be non-negative");
+			return;
+		}
+
+		Integer firstRow = firstSeenRow.putIfAbsent(item.getSourceOperationId(), item.getRowNumber());
+		if (firstRow != null) {
+			item.markError(
+					ImportItemStatus.INVALID,
+					ImportErrorCodes.DUPLICATE_SOURCE_OPERATION_ID,
+					"Duplicate sourceOperationId within batch (first at row " + firstRow + "): "
+							+ item.getSourceOperationId()
+			);
+			return;
+		}
+
+		if (existingExternalIds.contains(item.getSourceOperationId())) {
+			item.setStatus(ImportItemStatus.DUPLICATE);
+			item.setErrorCode(ImportErrorCodes.DUPLICATE_EXISTING_OPERATION);
+			item.setErrorMessage("Operation already imported for account/source/sourceOperationId: "
+					+ item.getSourceOperationId());
+			return;
+		}
+
+		if (item.getCurrency() == null || item.getCurrency() != account.getBaseCurrency()) {
+			item.markError(
+					ImportItemStatus.INVALID,
+					ImportErrorCodes.INVALID_CURRENCY,
+					"Operation currency " + item.getCurrency()
+							+ " does not match account base currency " + account.getBaseCurrency()
+			);
+			return;
+		}
+
+		if (item.getInstrumentId() != null) {
+			Instrument instrument = instruments.get(item.getInstrumentId());
+			if (instrument == null) {
+				item.markError(
+						ImportItemStatus.INVALID,
+						ImportErrorCodes.UNKNOWN_INSTRUMENT,
+						"Instrument not found: " + item.getInstrumentId()
+				);
+				return;
+			}
+			if (instrument.getCurrency() != account.getBaseCurrency()) {
+				item.markError(
+						ImportItemStatus.INVALID,
+						ImportErrorCodes.INVALID_CURRENCY,
+						"Instrument currency " + instrument.getCurrency()
+								+ " does not match account base currency " + account.getBaseCurrency()
+				);
+				return;
+			}
+		}
+
+		try {
+			CreateOperationRequest request = toCreateRequest(account.getId(), item);
+			OperationValidator.validate(request);
+			BigDecimal amount = OperationValidator.resolveAmount(request);
+			item.setStatus(ImportItemStatus.NEW);
+			reflectResolvedAmount(item, amount);
+			item.clearError();
+		}
+		catch (DomainException ex) {
+			item.markError(ImportItemStatus.INVALID, mapOperationError(ex.getCode()), ex.getMessage());
+		}
+	}
+
+	private void reclassifyStoredItem(
+			OperationImportItem item,
+			BrokerAccount account,
+			Map<UUID, Instrument> instruments,
+			Set<String> existingExternalIds,
+			Map<String, Integer> firstSeenRow
+	) {
+		classifyRow(item, account, instruments, existingExternalIds, firstSeenRow);
+	}
+
+	/**
+	 * Preview timeline check using the same production comparator and order fields that will be
+	 * stored on confirm (shared {@code createdAt}, real {@code source}/{@code externalId}/
+	 * {@code sourceOrder}). Does not use synthetic createdAt offsets.
+	 */
+	private void applyTimelineValidation(
+			UUID accountId,
+			OperationImportBatch batch,
+			List<OperationImportItem> items
+	) {
+		List<OperationImportItem> candidates = items.stream()
+				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
+				.toList();
+		if (candidates.isEmpty()) {
+			return;
+		}
+
+		Instant createdAt = Instant.now();
+		Map<UUID, OperationImportItem> byProvisionalId = new LinkedHashMap<>();
+		List<PortfolioOperation> provisional = new ArrayList<>(candidates.size());
+		for (OperationImportItem item : candidates) {
+			UUID provisionalId = UUID.randomUUID();
+			PortfolioOperation op = toPortfolioOperation(
+					provisionalId,
+					accountId,
+					batch,
+					item,
+					createdAt
+			);
+			provisional.add(op);
+			byProvisionalId.put(provisionalId, item);
+		}
+
+		List<PortfolioOperation> existing = operationRepository.findAllByAccountIdOrdered(accountId);
+		List<PortfolioOperation> merged = new ArrayList<>(existing.size() + provisional.size());
+		merged.addAll(existing);
+		merged.addAll(provisional);
+
+		TimelineFailure failure = timelineValidator.findFirstFailure(merged);
+		if (failure == null) {
+			return;
+		}
+		attributeTimelineFailure(failure, byProvisionalId, provisional);
+	}
+
+	/**
+	 * Attributes a timeline failure to the import row that first caused the violation.
+	 * Uses {@link PortfolioTimelineValidator#TIMELINE_ORDER} (same as production replay),
+	 * not occurredAt alone — so equal timestamps still pick the correct {@code sourceOperationId}.
+	 */
+	private void attributeTimelineFailure(
+			TimelineFailure failure,
+			Map<UUID, OperationImportItem> byOperationId,
+			List<PortfolioOperation> provisionalOps
+	) {
+		PortfolioOperation failing = failure.failingOperation();
+		OperationImportItem causingItem = byOperationId.get(failing.getId());
+		boolean subsequentExisting = causingItem == null;
+
+		String code;
+		String message;
+		if (failure.kind() == TimelineFailureKind.CASH) {
+			code = subsequentExisting ? ImportErrorCodes.TIMELINE_VIOLATION : ImportErrorCodes.INSUFFICIENT_CASH;
+			message = buildCashMessage(failure, subsequentExisting);
+		}
+		else {
+			code = subsequentExisting ? ImportErrorCodes.TIMELINE_VIOLATION : ImportErrorCodes.INSUFFICIENT_POSITION;
+			message = buildPositionMessage(failure, subsequentExisting);
+		}
+
+		if (causingItem != null) {
+			causingItem.markError(ImportItemStatus.CONFLICT, code, message);
+		}
+		else {
+			OperationImportItem attributed = findLastCandidateBefore(provisionalOps, byOperationId, failing);
+			if (attributed != null) {
+				attributed.markError(
+						ImportItemStatus.CONFLICT,
+						ImportErrorCodes.TIMELINE_VIOLATION,
+						message + "; subsequent existing operation " + failing.getId()
+								+ " (type " + failing.getType() + ") at " + failing.getOccurredAt()
+				);
+			}
+			else if (!byOperationId.isEmpty()) {
+				byOperationId.values().iterator().next()
+						.markError(ImportItemStatus.CONFLICT, ImportErrorCodes.TIMELINE_VIOLATION, message);
+			}
+		}
+	}
+
+	/**
+	 * Last provisional (import) operation that precedes {@code failing} in production timeline order.
+	 */
+	private static OperationImportItem findLastCandidateBefore(
+			List<PortfolioOperation> provisionalOps,
+			Map<UUID, OperationImportItem> byOperationId,
+			PortfolioOperation failing
+	) {
+		OperationImportItem last = null;
+		List<PortfolioOperation> ordered = new ArrayList<>(provisionalOps);
+		ordered.sort(PortfolioTimelineValidator.TIMELINE_ORDER);
+		for (PortfolioOperation op : ordered) {
+			if (PortfolioTimelineValidator.TIMELINE_ORDER.compare(op, failing) < 0) {
+				last = byOperationId.get(op.getId());
+			}
+		}
+		return last;
+	}
+
+	private static String buildCashMessage(TimelineFailure failure, boolean subsequentExisting) {
+		PortfolioOperation op = failure.failingOperation();
+		String base = "Insufficient cash at " + op.getOccurredAt()
+				+ ": required " + failure.required()
+				+ ", available " + failure.available()
+				+ ", operation type " + op.getType();
+		if (subsequentExisting) {
+			return base + " (existing subsequent operation " + op.getId() + ")";
+		}
+		return base;
+	}
+
+	private static String buildPositionMessage(TimelineFailure failure, boolean subsequentExisting) {
+		PortfolioOperation op = failure.failingOperation();
+		String base = "Insufficient position of instrument " + failure.instrumentId()
+				+ " at " + op.getOccurredAt()
+				+ ": required " + failure.required()
+				+ ", available " + failure.available()
+				+ ", operation type " + op.getType();
+		if (subsequentExisting) {
+			return base + " (existing subsequent operation " + op.getId() + ")";
+		}
+		return base;
+	}
+
+	private OperationImportItem buildItem(UUID batchId, int rowNumber, NormalizedImportOperation op) {
+		String raw = truncateRaw(op.rawPayload());
+		return new OperationImportItem(
+				UUID.randomUUID(),
+				batchId,
+				rowNumber,
+				op.sourceOperationId() == null ? "" : op.sourceOperationId().trim(),
+				op.sourceOrder(),
+				op.occurredAt(),
+				op.type(),
+				op.instrumentId(),
+				op.quantity(),
+				op.unitPrice(),
+				op.amount(),
+				op.fee(),
+				op.currency(),
+				raw,
+				ImportItemStatus.INVALID
+		);
+	}
+
+	private String truncateRaw(String rawPayload) {
+		if (rawPayload == null) {
+			return null;
+		}
+		int max = properties.getImport().getMaxRawPayloadLength();
+		if (rawPayload.length() <= max) {
+			return rawPayload;
+		}
+		return rawPayload.substring(0, max);
+	}
+
+	private Map<UUID, Instrument> loadInstruments(List<NormalizedImportOperation> operations) {
+		Set<UUID> ids = operations.stream()
+				.map(NormalizedImportOperation::instrumentId)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		if (ids.isEmpty()) {
+			return Map.of();
+		}
+		return instrumentRepository.findAllById(ids).stream()
+				.collect(Collectors.toMap(Instrument::getId, Function.identity()));
+	}
+
+	private Map<UUID, Instrument> loadInstrumentsFromItems(List<OperationImportItem> items) {
+		Set<UUID> ids = items.stream()
+				.map(OperationImportItem::getInstrumentId)
+				.filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		if (ids.isEmpty()) {
+			return Map.of();
+		}
+		return instrumentRepository.findAllById(ids).stream()
+				.collect(Collectors.toMap(Instrument::getId, Function.identity()));
+	}
+
+	private Set<String> loadExistingExternalIds(
+			UUID accountId,
+			OperationSource source,
+			List<NormalizedImportOperation> operations
+	) {
+		Set<String> ids = operations.stream()
+				.map(NormalizedImportOperation::sourceOperationId)
+				.filter(Objects::nonNull)
+				.map(String::trim)
+				.filter(s -> !s.isEmpty())
+				.collect(Collectors.toSet());
+		return loadExisting(accountId, source, ids);
+	}
+
+	private Set<String> loadExistingExternalIdsFromItems(
+			UUID accountId,
+			OperationSource source,
+			List<OperationImportItem> items
+	) {
+		Set<String> ids = items.stream()
+				.map(OperationImportItem::getSourceOperationId)
+				.filter(Objects::nonNull)
+				.filter(s -> !s.isBlank())
+				.collect(Collectors.toSet());
+		return loadExisting(accountId, source, ids);
+	}
+
+	private Set<String> loadExisting(UUID accountId, OperationSource source, Set<String> ids) {
+		if (ids.isEmpty()) {
+			return Set.of();
+		}
+		return operationRepository.findByAccountIdAndSourceAndExternalIdIn(accountId, source, ids).stream()
+				.map(PortfolioOperation::getExternalId)
+				.collect(Collectors.toCollection(HashSet::new));
+	}
+
+	private static CreateOperationRequest toCreateRequest(UUID accountId, OperationImportItem item) {
+		return new CreateOperationRequest(
+				accountId,
+				item.getInstrumentId(),
+				item.getOccurredAt(),
+				item.getType(),
+				item.getQuantity(),
+				item.getUnitPrice(),
+				item.getAmount(),
+				item.getFee(),
+				item.getCurrency(),
+				item.getSourceOperationId(),
+				null
+		);
+	}
+
+	private static void reflectResolvedAmount(OperationImportItem item, BigDecimal amount) {
+		item.setAmount(amount);
+	}
+
+	private PortfolioOperation toPortfolioOperation(
+			UUID operationId,
+			UUID accountId,
+			OperationImportBatch batch,
+			OperationImportItem item,
+			Instant createdAt
+	) {
+		CreateOperationRequest request = toCreateRequest(accountId, item);
+		BigDecimal fee = item.getFee() == null ? MoneyMath.zeroMoney() : MoneyMath.money(item.getFee());
+		BigDecimal amount = OperationValidator.resolveAmount(request);
+		BigDecimal quantity = item.getQuantity() == null ? null : MoneyMath.quantity(item.getQuantity());
+		BigDecimal unitPrice = item.getUnitPrice() == null ? null : MoneyMath.price(item.getUnitPrice());
+		OperationSource source = batch.getSource();
+		UUID batchId = batch.getId();
+
+		return new PortfolioOperation(
+				operationId,
+				accountId,
+				item.getInstrumentId(),
+				item.getOccurredAt(),
+				item.getType(),
+				quantity,
+				unitPrice,
+				amount,
+				fee,
+				item.getCurrency(),
+				item.getSourceOperationId(),
+				source,
+				createdAt,
+				item.getSourceOrder(),
+				batchId
+		);
+	}
+
+	private static void refreshBatchCounters(OperationImportBatch batch, List<OperationImportItem> items) {
+		int neu = 0;
+		int dup = 0;
+		int invalid = 0;
+		int conflict = 0;
+		for (OperationImportItem item : items) {
+			switch (item.getStatus()) {
+				case NEW, IMPORTED -> neu++;
+				case DUPLICATE -> dup++;
+				case INVALID -> invalid++;
+				case CONFLICT -> conflict++;
+			}
+		}
+		if (batch.getStatus() == ImportBatchStatus.CONFIRMED) {
+			batch.setNewItems((int) items.stream().filter(i -> i.getStatus() == ImportItemStatus.IMPORTED).count());
+			batch.setDuplicateItems(dup);
+			batch.setInvalidItems(invalid);
+			batch.setConflictItems(conflict);
+			batch.setConfirmable(false);
+		}
+		else {
+			batch.refreshCounters(neu, dup, invalid, conflict);
+		}
+	}
+
+	private ImportBatchResponse toResponse(
+			OperationImportBatch batch,
+			List<OperationImportItem> items,
+			Map<UUID, Instrument> instruments
+	) {
+		List<ImportBatchResponse.ImportItemResponse> itemResponses = items.stream()
+				.map(item -> {
+					String ticker = null;
+					if (item.getInstrumentId() != null) {
+						Instrument instrument = instruments.get(item.getInstrumentId());
+						ticker = instrument == null ? null : instrument.getTicker();
+					}
+					return ImportBatchResponse.ImportItemResponse.from(item, ticker);
+				})
+				.toList();
+
+		int imported = (int) items.stream().filter(i -> i.getStatus() == ImportItemStatus.IMPORTED).count();
+		int skipped = batch.getStatus() == ImportBatchStatus.CONFIRMED ? batch.getDuplicateItems() : 0;
+
+		return new ImportBatchResponse(
+				batch.getId(),
+				batch.getAccountId(),
+				batch.getSource(),
+				batch.getStatus(),
+				batch.getCreatedAt(),
+				batch.getConfirmedAt(),
+				batch.getTotalItems(),
+				batch.getNewItems(),
+				batch.getDuplicateItems(),
+				batch.getInvalidItems(),
+				batch.getConflictItems(),
+				batch.isConfirmable(),
+				batch.getErrorCode(),
+				batch.getErrorMessage(),
+				imported,
+				skipped,
+				itemResponses
+		);
+	}
+
+	private static String mapOperationError(String code) {
+		if (code == null) {
+			return ImportErrorCodes.INVALID_OPERATION;
+		}
+		return switch (code) {
+			case "CURRENCY_MISMATCH" -> ImportErrorCodes.INVALID_CURRENCY;
+			case "INSUFFICIENT_CASH" -> ImportErrorCodes.INSUFFICIENT_CASH;
+			case "INSUFFICIENT_POSITION" -> ImportErrorCodes.INSUFFICIENT_POSITION;
+			case "PORTFOLIO_TIMELINE_VIOLATION" -> ImportErrorCodes.TIMELINE_VIOLATION;
+			default -> ImportErrorCodes.INVALID_OPERATION;
+		};
+	}
+}

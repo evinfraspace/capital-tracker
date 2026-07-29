@@ -1,0 +1,21 @@
+package com.evinfraspace.CapitalTracker.operationimport;
+
+/**
+ * Stable error codes for import rows and batch-level failures.
+ */
+public final class ImportErrorCodes {
+
+	public static final String DUPLICATE_SOURCE_OPERATION_ID = "DUPLICATE_SOURCE_OPERATION_ID";
+	public static final String UNKNOWN_INSTRUMENT = "UNKNOWN_INSTRUMENT";
+	public static final String INVALID_OPERATION = "INVALID_OPERATION";
+	public static final String INVALID_CURRENCY = "INVALID_CURRENCY";
+	public static final String INSUFFICIENT_CASH = "INSUFFICIENT_CASH";
+	public static final String INSUFFICIENT_POSITION = "INSUFFICIENT_POSITION";
+	public static final String TIMELINE_VIOLATION = "TIMELINE_VIOLATION";
+	public static final String DUPLICATE_EXISTING_OPERATION = "DUPLICATE_EXISTING_OPERATION";
+	public static final String MISSING_SOURCE_OPERATION_ID = "MISSING_SOURCE_OPERATION_ID";
+	public static final String INVALID_SOURCE_ORDER = "INVALID_SOURCE_ORDER";
+
+	private ImportErrorCodes() {
+	}
+}
