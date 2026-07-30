@@ -1,4 +1,4 @@
-# Stable ID investigation (provisional)
+# Stable ID strategy
 
 ## Проблема
 
@@ -6,10 +6,9 @@
 Поэтому на этапе discovery:
 
 * поле сохраняется как `apiOperationId` (диагностика);
-* **не** является `sourceOperationId` для импорта;
-* **не** участвует в unique `(account_id, source, external_id)` портфеля;
-* **не** вызывается `OperationImportService.preview` / confirm (и не должен вызываться из discovery до отдельного mapper);
-* provisional fingerprint **не** используется для автоматической дедупликации.
+* поле API сохраняется как diagnostic evidence и не является `sourceOperationId`;
+* discovery сам по себе не вызывает `OperationImportService.preview` / confirm;
+* отдельный production mapper использует версионированную форму fingerprint как import ID.
 
 ## Provisional fingerprint
 
@@ -21,7 +20,10 @@ REST/UI: `provisionalFingerprint` + `fingerprintKind = PROVISIONAL`
 ```text
 SHA-256 hex UTF-8 of:
   accountId|operationType|occurredAt|instrumentUid
-  |paymentAmount|paymentCurrency|quantity|quantityDone
+  |paymentAmount|paymentCurrency|priceAmount|priceCurrency
+  |commissionAmount|commissionCurrency
+  |accruedInterestAmount|accruedInterestCurrency
+  |quantity|quantityDone
   |tradeDetailsSorted
 ```
 
@@ -40,11 +42,25 @@ tradeNumber|occurredAt|quantity|price|currency
 
 Diagnostic JSON строится отдельно через Jackson (`TInvestDiagnosticPayloadBuilder`) и не участвует в classifier / финансовых расчётах.
 
-Fingerprint остаётся **PROVISIONAL** и не является production ID.
+В discovery fingerprint продолжает маркироваться как `PROVISIONAL`: evidence не обещает,
+что будущие версии API сохранят все входные поля неизменными.
+
+## Production import ID v1
+
+Для импорта из завершённого discovery run выбран следующий контракт:
+
+```text
+sourceOperationId = "ti:v1:" + provisionalFingerprint
+feeSourceOperationId = parentSourceOperationId + ":fee"
+```
+
+Префикс фиксирует версию алгоритма. Реализация не использует нестабильный
+`apiOperationId`, raw payload или порядок trades. После production-релиза алгоритм
+`v1` нельзя менять на месте: новая стратегия получает `ti:v2:` и отдельную
+migration/dedup policy.
 
 ## Следующие шаги
 
-1. Собрать реальные fixtures и частоты смены `apiOperationId`
-2. Оценить trade numbers + amount/time как кандидатов для BUY/SELL
-3. Утвердить production `sourceOperationId`
-4. Подключить `NormalizedImportBatch` + preview
+1. Продолжать собирать обезличенные live fixtures и отслеживать стабильность `ti:v1`
+2. Перед расширением на multi-trade проверить стабильность trade numbers
+3. Не менять `ti:v1` без migration/dedup анализа

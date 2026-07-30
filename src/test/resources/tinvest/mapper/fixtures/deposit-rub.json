@@ -1,0 +1,12 @@
+{
+  "operationType": "OPERATION_TYPE_INPUT",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-10T09:00:00Z",
+  "apiOperationId": "unstable-deposit-1",
+  "paymentAmount": "1000.25",
+  "paymentCurrency": "rub",
+  "tradeCount": 0,
+  "childOperationCount": 0,
+  "trades": [],
+  "rawPayload": "{\"type\":\"input\",\"payment\":{\"units\":1000,\"nano\":250000000}}"
+}

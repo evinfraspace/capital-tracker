@@ -102,6 +102,25 @@ class TInvestProvisionalFingerprintTest {
 				.isNotEqualTo(TInvestProvisionalFingerprint.compute("acc-1", changed));
 	}
 
+	@Test
+	void priceCommissionAndAccruedInterestAffectFingerprint() {
+		var base = sample(List.of());
+		var withMoneyDetails = new TInvestOperationData(
+				base.cursor(), base.apiOperationId(), base.parentOperationId(), base.operationType(),
+				base.apiOperationTypeCode(), base.state(), base.description(), base.occurredAt(),
+				base.instrumentUid(), base.positionUid(), base.figi(), base.ticker(), base.classCode(),
+				base.payment(),
+				new TInvestMoneyAmount(new BigDecimal("50.25"), "rub"),
+				new TInvestMoneyAmount(new BigDecimal("-1.25"), "rub"),
+				new TInvestMoneyAmount(new BigDecimal("2.50"), "rub"),
+				base.quantity(), base.quantityDone(), base.trades(), base.childOperationsCount(),
+				base.diagnosticPayload(), base.diagnosticPayloadTruncated()
+		);
+		String baseFingerprint = TInvestProvisionalFingerprint.compute("acc-1", base);
+		assertThat(baseFingerprint)
+				.isNotEqualTo(TInvestProvisionalFingerprint.compute("acc-1", withMoneyDetails));
+	}
+
 	private static TInvestOperationData sample(List<TInvestTradeData> trades) {
 		return new TInvestOperationData(
 				null, "api-1", null, "OPERATION_TYPE_BUY", null, "OPERATION_STATE_EXECUTED", null,

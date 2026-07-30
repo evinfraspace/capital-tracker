@@ -1,0 +1,12 @@
+{
+  "operationType": "OPERATION_TYPE_DIVIDEND",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-13T09:00:00Z",
+  "apiOperationId": "unstable-dividend-1",
+  "instrumentUid": "uid-sber",
+  "paymentAmount": "75.40",
+  "paymentCurrency": "rub",
+  "tradeCount": 0,
+  "childOperationCount": 0,
+  "trades": []
+}

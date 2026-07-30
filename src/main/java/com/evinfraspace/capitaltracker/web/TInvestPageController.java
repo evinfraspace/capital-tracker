@@ -20,6 +20,7 @@ import com.evinfraspace.CapitalTracker.common.error.DomainException;
 import com.evinfraspace.CapitalTracker.instrument.InstrumentService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestAccountService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestDiscoveryService;
+import com.evinfraspace.CapitalTracker.tinvest.application.TInvestImportService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestInstrumentLinkService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestStatusService;
 import com.evinfraspace.CapitalTracker.tinvest.domain.InstrumentFetchStatus;
@@ -38,6 +39,7 @@ public class TInvestPageController {
 	private final TInvestStatusService statusService;
 	private final TInvestAccountService accountService;
 	private final TInvestDiscoveryService discoveryService;
+	private final TInvestImportService importService;
 	private final TInvestInstrumentLinkService instrumentLinkService;
 	private final BrokerAccountService brokerAccountService;
 	private final InstrumentService instrumentService;
@@ -47,6 +49,7 @@ public class TInvestPageController {
 			TInvestStatusService statusService,
 			TInvestAccountService accountService,
 			TInvestDiscoveryService discoveryService,
+			TInvestImportService importService,
 			TInvestInstrumentLinkService instrumentLinkService,
 			BrokerAccountService brokerAccountService,
 			InstrumentService instrumentService,
@@ -55,6 +58,7 @@ public class TInvestPageController {
 		this.statusService = statusService;
 		this.accountService = accountService;
 		this.discoveryService = discoveryService;
+		this.importService = importService;
 		this.instrumentLinkService = instrumentLinkService;
 		this.brokerAccountService = brokerAccountService;
 		this.instrumentService = instrumentService;
@@ -204,6 +208,41 @@ public class TInvestPageController {
 			redirectAttributes.addFlashAttribute("errorCode", ex.getCode());
 		}
 		return "redirect:/t-invest";
+	}
+
+	@PostMapping("/discovery-runs/import-preview")
+	public String previewImport(
+			@RequestParam UUID runId,
+			RedirectAttributes redirectAttributes
+	) {
+		try {
+			var result = importService.previewDiscoveryRun(runId);
+			if (result.preview() == null) {
+				var statistics = result.mapping().statistics();
+				redirectAttributes.addFlashAttribute(
+						"errorMessage",
+						"Нет операций для preview: review=" + statistics.requiresReview()
+								+ ", ignored=" + statistics.ignored()
+								+ ", errors=" + statistics.mappingErrors()
+				);
+				redirectAttributes.addAttribute("runId", runId);
+				return "redirect:/t-invest";
+			}
+			redirectAttributes.addAttribute("batchId", result.preview().id());
+			redirectAttributes.addAttribute("accountId", result.preview().accountId());
+			redirectAttributes.addFlashAttribute(
+					"successMessage",
+					"T-Invest preview создан: mapped=" + result.mapping().statistics().mapped()
+							+ ", review=" + result.mapping().statistics().requiresReview()
+			);
+			return "redirect:/imports";
+		}
+		catch (DomainException ex) {
+			redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
+			redirectAttributes.addFlashAttribute("errorCode", ex.getCode());
+			redirectAttributes.addAttribute("runId", runId);
+			return "redirect:/t-invest";
+		}
 	}
 
 	private void prepareCommon(Model model) {

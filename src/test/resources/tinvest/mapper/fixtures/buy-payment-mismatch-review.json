@@ -1,0 +1,20 @@
+{
+  "operationType": "OPERATION_TYPE_BUY",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-18T09:00:00Z",
+  "apiOperationId": "unstable-buy-mismatch",
+  "instrumentUid": "uid-sber",
+  "paymentAmount": "-999.00",
+  "paymentCurrency": "rub",
+  "priceAmount": "100.00",
+  "priceCurrency": "rub",
+  "commissionAmount": "-1.00",
+  "commissionCurrency": "rub",
+  "quantity": "10",
+  "quantityDone": "10",
+  "tradeCount": 1,
+  "childOperationCount": 0,
+  "trades": [
+    {"tradeNumber":"trade-mismatch","occurredAt":"2026-01-18T09:00:00Z","quantity":"10","priceAmount":"100.00","priceCurrency":"rub"}
+  ]
+}

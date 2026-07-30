@@ -1,0 +1,11 @@
+{
+  "operationType": "OPERATION_TYPE_INPUT",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-16T09:00:00Z",
+  "apiOperationId": "unstable-chf-1",
+  "paymentAmount": "10.00",
+  "paymentCurrency": "chf",
+  "tradeCount": 0,
+  "childOperationCount": 0,
+  "trades": []
+}

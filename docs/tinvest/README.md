@@ -1,9 +1,10 @@
-# T-Invest read-only discovery
+# T-Invest discovery and operation import
 
-Исследовательский адаптер CapitalTracker к [T-Invest API](https://developer.tbank.ru/invest/intro/intro).
-На этом этапе **не** создаются `PortfolioOperation`, `OperationImportBatch`, не вызывается `OperationImportService.preview/confirm`,
-и **не** создаётся `AccountOpeningSnapshot` из T-Invest (источник `T_INVEST` зарезервирован в схеме).
-Discovery остаётся evidence-only; **mapper** discovery → `NormalizedImportBatch` и/или opening snapshot — будущая работа.
+Адаптер CapitalTracker к [T-Invest API](https://developer.tbank.ru/invest/intro/intro).
+Discovery остаётся evidence-only и сам не создаёт `PortfolioOperation` или import batch.
+Для завершённого run отдельный ACL mapper строит `NormalizedImportBatch`; затем пользователь
+запускает preview и вручную подтверждает импорт через существующий import pipeline.
+`AccountOpeningSnapshot` из T-Invest пока не создаётся.
 
 ## Evidence model (harden)
 
@@ -163,8 +164,8 @@ Live smoke:
 
 1. Реальные multi-trade / child / tax refund / currency mismatch / card / penalty примеры
 2. Частота смены `apiOperationId`
-3. Утверждение production `sourceOperationId`
-4. Mapping → `NormalizedImportBatch` + preview + confirm (отдельный mapper; discovery по-прежнему не вызывает `OperationImportService`)
-5. Settlement/НКД и Variant B (standalone FEE) при маппинге — см. `docs/domain/trade-settlement.md`
+3. Наблюдение стабильности production `sourceOperationId` версии `ti:v1`
+4. Расширение auto-map scope для multi-trade / redemption / FX после валидации fixtures
+5. Проверка дополнительных вариантов settlement/НКД и Variant B — см. `docs/domain/trade-settlement.md`
 
 SDK: `ru.tinkoff.piapi:java-sdk-core:1.49.3`.

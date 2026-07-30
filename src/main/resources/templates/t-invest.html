@@ -7,10 +7,10 @@
 <section>
 	<h1>T-Invest discovery</h1>
 	<p class="muted">
-		Read-only исследовательский адаптер. Не создаёт PortfolioOperation / OperationImportBatch и не подтверждает импорт.
+		Discovery сохраняет evidence отдельно от портфеля. Импорт начинается только через preview и требует ручного подтверждения.
 	</p>
 	<div class="alert alert-error" style="background:#fff8e6;border-color:#e0c36c;color:#5c4a00" th:if="true">
-		Provisional fingerprint не используется для автоматической дедупликации
+		Импорт использует версионированный <code>ti:v1:</code> fingerprint. Изменение алгоритма потребует новой версии ID.
 	</div>
 	<div th:replace="~{fragments :: messages}"></div>
 	<div class="alert alert-error" th:if="${errorMessage}">
@@ -156,6 +156,14 @@
 				Обезличенный экспорт JSON
 			</a>
 		</p>
+		<form th:if="${run.status().name() == 'COMPLETED'}"
+			  method="post"
+			  th:action="@{/t-invest/discovery-runs/import-preview}"
+			  class="form-inline">
+			<input type="hidden" name="runId" th:value="${run.id()}"/>
+			<button type="submit">Создать preview импорта</button>
+			<small class="muted">Портфель не изменится до ручного confirm.</small>
+		</form>
 
 		<h3>Сводка типов</h3>
 		<table>

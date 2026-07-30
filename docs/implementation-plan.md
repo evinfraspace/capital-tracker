@@ -129,7 +129,7 @@ com.evinfraspace.CapitalTracker
 - Нет пользователей и авторизации.
 - Нет FIFO/налогового учёта по НК РФ.
 - Нет TWR/XIRR.
-- T-Invest discovery — read-only; mapper → `OperationImportService` ещё не подключён. Нет адаптера СберИнвестиций.
+- T-Invest discovery отделён от ручного import preview/confirm через ACL mapper; auto-sync и адаптер СберИнвестиций отсутствуют.
 - Цены вводятся вручную через API.
 - Оценка на дату: конец календарного дня в настроенной зоне (`capital-tracker.time-zone`, по умолчанию `Europe/Helsinki`).
 - Период `(from, to]`: потоки после конца `from` и до конца `to` включительно.

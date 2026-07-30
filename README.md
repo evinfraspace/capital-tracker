@@ -404,7 +404,7 @@ Postman collection: [docs/postman/CapitalTracker-MVP.postman_collection.json](do
 
 * Мультивалютный cash/ledger есть; **конвертация FX ещё нет** (`FX_REQUIRED` вместо суммарного total).
 * Нет пользователей/авторизации.
-* Есть read-only T-Invest discovery (`tinvest`); маппинг в `NormalizedImportBatch` / `OperationImportService` и адаптер СберИнвестиций ещё не подключены.
+* T-Invest поддерживает discovery и ручной production-импорт через preview/confirm; нет auto-sync, FX-маппинга и адаптера СберИнвестиций.
 * Нет TWR/XIRR, FIFO и налогового учёта по НК РФ.
 * Нет маржинальной торговли и коротких позиций (cash ≥ 0, quantity ≥ 0 на всей временной линии).
 * Web UI — локальный MVP без сложного дизайна; редактирование/удаление записей не реализовано.

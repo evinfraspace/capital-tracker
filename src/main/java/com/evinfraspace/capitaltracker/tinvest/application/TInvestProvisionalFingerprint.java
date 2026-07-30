@@ -22,7 +22,9 @@ import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestTradeData;
  * Algorithm (documented, not for portfolio uniqueness or auto-deduplication):
  * <pre>
  *   SHA-256 hex of UTF-8 string:
- *   accountId|operationType|occurredAt|instrumentUid|paymentAmount|paymentCurrency
+ *   accountId|operationType|occurredAt|instrumentUid
+ *   |paymentAmount|paymentCurrency|priceAmount|priceCurrency
+ *   |commissionAmount|commissionCurrency|accruedInterestAmount|accruedInterestCurrency
  *   |quantity|quantityDone|tradeDetailsSorted
  * </pre>
  * Each trade detail is {@code tradeNumber|occurredAt|quantity|price|currency}, sorted
@@ -43,6 +45,12 @@ public final class TInvestProvisionalFingerprint {
 				nullToEmpty(operation.instrumentUid()),
 				formatDecimal(operation.payment() == null ? null : operation.payment().value()),
 				nullToEmpty(operation.payment() == null ? null : operation.payment().currency()),
+				formatDecimal(operation.price() == null ? null : operation.price().value()),
+				nullToEmpty(operation.price() == null ? null : operation.price().currency()),
+				formatDecimal(operation.commission() == null ? null : operation.commission().value()),
+				nullToEmpty(operation.commission() == null ? null : operation.commission().currency()),
+				formatDecimal(operation.accruedInterest() == null ? null : operation.accruedInterest().value()),
+				nullToEmpty(operation.accruedInterest() == null ? null : operation.accruedInterest().currency()),
 				formatDecimal(operation.quantity()),
 				formatDecimal(operation.quantityDone()),
 				formatTradeDetails(operation.trades())

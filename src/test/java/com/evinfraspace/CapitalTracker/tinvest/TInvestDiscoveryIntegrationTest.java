@@ -123,7 +123,7 @@ class TInvestDiscoveryIntegrationTest {
 		String html = result.getResponse().getContentAsString();
 		assertThat(html).doesNotContain("test-token-not-real");
 		assertThat(html).doesNotContain("Подтвердить импорт");
-		assertThat(html).contains("Read-only");
+		assertThat(html).contains("Discovery сохраняет evidence");
 	}
 
 	@Test
@@ -374,6 +374,127 @@ class TInvestDiscoveryIntegrationTest {
 				.isEqualTo(batchesBefore);
 		assertThat(jdbcTemplate.queryForObject("select count(*) from portfolio_operation", Long.class))
 				.isEqualTo(opsBefore);
+	}
+
+	@Test
+	void completedDiscoveryRunPreviewsAndConfirmsThroughExistingImportPipeline() throws Exception {
+		seedAccount("acc-production-import");
+		UUID internalAccountId = createAccount("T-Invest production", "T_INVESTMENTS", "RUB");
+		accountService.linkAccount(new LinkExternalAccountRequest("acc-production-import", internalAccountId));
+		gateway.setOperations("acc-production-import", List.of(
+				FakeTInvestGateway.op(
+						"unstable-api-id",
+						"OPERATION_TYPE_INPUT",
+						Instant.parse("2025-07-01T10:00:00Z"),
+						null,
+						money("125.50"),
+						null,
+						List.of()
+				)
+		));
+		DiscoveryRunResponse run = discoveryService.runDiscovery(new CreateDiscoveryRunRequest(
+				"acc-production-import",
+				null,
+				Instant.parse("2025-07-01T00:00:00Z"),
+				Instant.parse("2025-07-02T00:00:00Z")
+		));
+
+		MvcResult previewResult = mockMvc.perform(
+						post("/api/t-invest/discovery-runs/{runId}/import-preview", run.id())
+				)
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.discoveryRunId").value(run.id().toString()))
+				.andExpect(jsonPath("$.preview.source").value("T_INVESTMENTS"))
+				.andExpect(jsonPath("$.preview.totalItems").value(1))
+				.andExpect(jsonPath("$.preview.newItems").value(1))
+				.andExpect(jsonPath("$.statistics.inputOperations").value(1))
+				.andExpect(jsonPath("$.statistics.mapped").value(1))
+				.andExpect(jsonPath("$.statistics.requiresReview").value(0))
+				.andExpect(jsonPath("$.outcomes[0].category").value("MAPPED"))
+				.andExpect(jsonPath("$.outcomes[0].sourceOperationIdCandidate").value(
+						org.hamcrest.Matchers.matchesPattern("ti:v1:[0-9a-f]{64}")
+				))
+				.andReturn();
+		UUID batchId = UUID.fromString(objectMapper.readTree(
+				previewResult.getResponse().getContentAsString()
+		).at("/preview/id").asText());
+		assertThat(jdbcTemplate.queryForObject(
+				"select count(*) from portfolio_operation where account_id = ?",
+				Long.class,
+				internalAccountId
+		)).isZero();
+
+		mockMvc.perform(post("/api/operation-imports/{batchId}/confirm", batchId))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMED"))
+				.andExpect(jsonPath("$.importedItems").value(1));
+		assertThat(jdbcTemplate.queryForObject(
+				"select count(*) from portfolio_operation where account_id = ?",
+				Long.class,
+				internalAccountId
+		)).isEqualTo(1L);
+
+		mockMvc.perform(post("/api/t-invest/discovery-runs/{runId}/import-preview", run.id()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.preview.source").value("T_INVESTMENTS"))
+				.andExpect(jsonPath("$.preview.newItems").value(0))
+				.andExpect(jsonPath("$.preview.duplicateItems").value(1));
+	}
+
+	@Test
+	void importPreviewRejectsDiscoveryRunWhoseAccountDiffersFromCurrentLink() throws Exception {
+		seedAccount("acc-link-mismatch");
+		UUID linkedAccountId = createAccount("Linked T-Invest", "T_INVESTMENTS", "RUB");
+		UUID otherAccountId = createAccount("Wrong target", "OTHER", "RUB");
+		accountService.linkAccount(new LinkExternalAccountRequest("acc-link-mismatch", linkedAccountId));
+		gateway.setOperations("acc-link-mismatch", List.of(
+				FakeTInvestGateway.op(
+						"mismatch-1", "OPERATION_TYPE_INPUT", Instant.parse("2025-07-02T10:00:00Z"),
+						null, money("10"), null, List.of()
+				)
+		));
+		DiscoveryRunResponse run = discoveryService.runDiscovery(new CreateDiscoveryRunRequest(
+				"acc-link-mismatch",
+				otherAccountId,
+				Instant.parse("2025-07-02T00:00:00Z"),
+				Instant.parse("2025-07-03T00:00:00Z")
+		));
+
+		mockMvc.perform(post("/api/t-invest/discovery-runs/{runId}/import-preview", run.id()))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value(TInvestErrorCodes.T_INVEST_ACCOUNT_LINK_MISMATCH));
+	}
+
+	@Test
+	void partialMappingDoesNotCreateImportBatch() throws Exception {
+		seedAccount("acc-partial-import");
+		UUID accountId = createAccount("Partial T-Invest", "T_INVESTMENTS", "RUB");
+		accountService.linkAccount(new LinkExternalAccountRequest("acc-partial-import", accountId));
+		gateway.setOperations("acc-partial-import", List.of(
+				FakeTInvestGateway.op(
+						"partial-deposit", "OPERATION_TYPE_INPUT", Instant.parse("2025-07-03T10:00:00Z"),
+						null, money("10"), null, List.of()
+				),
+				FakeTInvestGateway.op(
+						"partial-unsupported", "OPERATION_TYPE_FUNDING", Instant.parse("2025-07-03T11:00:00Z"),
+						null, money("5"), null, List.of()
+				)
+		));
+		DiscoveryRunResponse run = discoveryService.runDiscovery(new CreateDiscoveryRunRequest(
+				"acc-partial-import",
+				null,
+				Instant.parse("2025-07-03T00:00:00Z"),
+				Instant.parse("2025-07-04T00:00:00Z")
+		));
+		long batchesBefore = jdbcTemplate.queryForObject("select count(*) from operation_import_batch", Long.class);
+
+		mockMvc.perform(post("/api/t-invest/discovery-runs/{runId}/import-preview", run.id()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.preview").isEmpty())
+				.andExpect(jsonPath("$.statistics.mapped").value(1))
+				.andExpect(jsonPath("$.statistics.ignored").value(1));
+		assertThat(jdbcTemplate.queryForObject("select count(*) from operation_import_batch", Long.class))
+				.isEqualTo(batchesBefore);
 	}
 
 	@Test

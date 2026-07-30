@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestAccountService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestDiscoveryService;
+import com.evinfraspace.CapitalTracker.tinvest.application.TInvestImportService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestInstrumentLinkService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestStatusService;
 import com.evinfraspace.CapitalTracker.tinvest.domain.InstrumentFetchStatus;
@@ -31,6 +32,7 @@ import com.evinfraspace.CapitalTracker.tinvest.dto.LinkExternalAccountRequest;
 import com.evinfraspace.CapitalTracker.tinvest.dto.LinkInstrumentRequest;
 import com.evinfraspace.CapitalTracker.tinvest.dto.OperationTypeSummaryResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.TInvestAccountResponse;
+import com.evinfraspace.CapitalTracker.tinvest.dto.TInvestImportPreviewResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.TInvestStatusResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.UnresolvedInstrumentResponse;
 
@@ -45,17 +47,20 @@ public class TInvestController {
 	private final TInvestAccountService accountService;
 	private final TInvestDiscoveryService discoveryService;
 	private final TInvestInstrumentLinkService instrumentLinkService;
+	private final TInvestImportService importService;
 
 	public TInvestController(
 			TInvestStatusService statusService,
 			TInvestAccountService accountService,
 			TInvestDiscoveryService discoveryService,
-			TInvestInstrumentLinkService instrumentLinkService
+			TInvestInstrumentLinkService instrumentLinkService,
+			TInvestImportService importService
 	) {
 		this.statusService = statusService;
 		this.accountService = accountService;
 		this.discoveryService = discoveryService;
 		this.instrumentLinkService = instrumentLinkService;
+		this.importService = importService;
 	}
 
 	@GetMapping("/status")
@@ -81,6 +86,11 @@ public class TInvestController {
 	@PostMapping("/discovery-runs")
 	public DiscoveryRunResponse createDiscoveryRun(@Valid @RequestBody CreateDiscoveryRunRequest request) {
 		return discoveryService.runDiscovery(request);
+	}
+
+	@PostMapping("/discovery-runs/{runId}/import-preview")
+	public TInvestImportPreviewResponse previewImport(@PathVariable UUID runId) {
+		return TInvestImportPreviewResponse.from(importService.previewDiscoveryRun(runId));
 	}
 
 	@GetMapping("/discovery-runs/{runId}")

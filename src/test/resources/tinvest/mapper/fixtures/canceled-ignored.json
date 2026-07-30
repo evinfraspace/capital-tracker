@@ -1,0 +1,16 @@
+{
+  "operationType": "OPERATION_TYPE_BUY",
+  "state": "OPERATION_STATE_CANCELED",
+  "occurredAt": "2026-01-15T09:00:00Z",
+  "apiOperationId": "unstable-canceled-1",
+  "instrumentUid": "uid-sber",
+  "paymentAmount": "-100.00",
+  "paymentCurrency": "rub",
+  "priceAmount": "100.00",
+  "priceCurrency": "rub",
+  "quantity": "1",
+  "quantityDone": "0",
+  "tradeCount": 0,
+  "childOperationCount": 0,
+  "trades": []
+}

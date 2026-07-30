@@ -1,0 +1,19 @@
+{
+  "operationType": "OPERATION_TYPE_BUY",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-14T09:00:00Z",
+  "apiOperationId": "unstable-multi-1",
+  "instrumentUid": "uid-sber",
+  "paymentAmount": "-201.00",
+  "paymentCurrency": "rub",
+  "priceAmount": "100.50",
+  "priceCurrency": "rub",
+  "quantity": "2",
+  "quantityDone": "2",
+  "tradeCount": 2,
+  "childOperationCount": 0,
+  "trades": [
+    {"tradeNumber":"trade-1","occurredAt":"2026-01-14T09:00:00Z","quantity":"1","priceAmount":"100.00","priceCurrency":"rub"},
+    {"tradeNumber":"trade-2","occurredAt":"2026-01-14T09:00:01Z","quantity":"1","priceAmount":"101.00","priceCurrency":"rub"}
+  ]
+}
