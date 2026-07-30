@@ -88,48 +88,40 @@ public class TInvestInstrumentLinkService {
 		Instrument instrument = instrumentService.requireInstrument(request.instrumentId());
 		String uid = request.instrumentUid().trim();
 
-		Optional<InstrumentExternalIdentifier> existing = identifierRepository
+		Optional<InstrumentExternalIdentifier> existingUid = identifierRepository
 				.findBySourceAndIdentifierTypeAndIdentifierValue(
 						ExternalBrokerSource.T_INVESTMENTS,
 						ExternalIdentifierType.INSTRUMENT_UID,
 						uid
 				);
 
+		boolean createdNew = existingUid.isEmpty();
 		List<InstrumentExternalIdentifier> saved = new ArrayList<>();
-		boolean createdNew = false;
-		if (existing.isPresent()) {
-			if (!existing.get().getInstrumentId().equals(instrument.getId())) {
-				throw DomainExceptions.conflict(
-						TInvestErrorCodes.T_INVEST_INSTRUMENT_LINK_EXISTS,
-						"Instrument UID already linked: " + uid
-				);
+		try {
+			saved.add(findOrCreate(instrument.getId(), ExternalIdentifierType.INSTRUMENT_UID, uid));
+			if (notBlank(request.figi())) {
+				saved.add(findOrCreate(instrument.getId(), ExternalIdentifierType.FIGI, request.figi().trim()));
 			}
-			saved.add(existing.get());
+			if (notBlank(request.positionUid())) {
+				saved.add(findOrCreate(
+						instrument.getId(),
+						ExternalIdentifierType.POSITION_UID,
+						request.positionUid().trim()
+				));
+			}
+			if (notBlank(request.ticker()) && notBlank(request.classCode())) {
+				saved.add(findOrCreate(
+						instrument.getId(),
+						ExternalIdentifierType.TICKER_CLASS_CODE,
+						request.ticker().trim().toUpperCase() + "_" + request.classCode().trim()
+				));
+			}
 		}
-		else {
-			createdNew = true;
-			try {
-				saved.add(save(instrument.getId(), ExternalIdentifierType.INSTRUMENT_UID, uid));
-				if (notBlank(request.figi())) {
-					saved.add(save(instrument.getId(), ExternalIdentifierType.FIGI, request.figi().trim()));
-				}
-				if (notBlank(request.positionUid())) {
-					saved.add(save(instrument.getId(), ExternalIdentifierType.POSITION_UID, request.positionUid().trim()));
-				}
-				if (notBlank(request.ticker()) && notBlank(request.classCode())) {
-					saved.add(save(
-							instrument.getId(),
-							ExternalIdentifierType.TICKER_CLASS_CODE,
-							request.ticker().trim().toUpperCase() + "_" + request.classCode().trim()
-					));
-				}
-			}
-			catch (DataIntegrityViolationException ex) {
-				throw DomainExceptions.conflict(
-						TInvestErrorCodes.T_INVEST_INSTRUMENT_LINK_EXISTS,
-						"External instrument identifier already linked"
-				);
-			}
+		catch (DataIntegrityViolationException ex) {
+			throw DomainExceptions.conflict(
+					TInvestErrorCodes.T_INVEST_INSTRUMENT_LINK_EXISTS,
+					"External instrument identifier already linked"
+			);
 		}
 
 		String figi = saved.stream()
@@ -165,11 +157,32 @@ public class TInvestInstrumentLinkService {
 		return new LinkWithReclassify(link, reclassify, createdNew);
 	}
 
-	private InstrumentExternalIdentifier save(
+	/**
+	 * Reuses an existing external identifier when it already points at {@code instrumentId}.
+	 * Conflicting ownership (same value on another instrument) is a domain conflict.
+	 * Multiple T-Invest UIDs may share FIGI / POSITION_UID for the same asset (e.g. CNGD+CETS).
+	 */
+	private InstrumentExternalIdentifier findOrCreate(
 			UUID instrumentId,
 			ExternalIdentifierType type,
 			String value
 	) {
+		Optional<InstrumentExternalIdentifier> existing = identifierRepository
+				.findBySourceAndIdentifierTypeAndIdentifierValue(
+						ExternalBrokerSource.T_INVESTMENTS,
+						type,
+						value
+				);
+		if (existing.isPresent()) {
+			InstrumentExternalIdentifier found = existing.get();
+			if (!found.getInstrumentId().equals(instrumentId)) {
+				throw DomainExceptions.conflict(
+						TInvestErrorCodes.T_INVEST_INSTRUMENT_LINK_EXISTS,
+						"External instrument identifier already linked: " + type + "=" + value
+				);
+			}
+			return found;
+		}
 		return identifierRepository.save(new InstrumentExternalIdentifier(
 				UUID.randomUUID(),
 				instrumentId,

@@ -271,6 +271,87 @@ class TInvestDiscoveryHardenIntegrationTest {
 	}
 
 	@Test
+	void linkingAllowsMultipleUidsSharingFigiAndPositionUidOnSameInstrument() throws Exception {
+		seedAccount("acc-cny");
+		seedInstrument("uid-cny-cngd", "CNYRUB_TOM", "CNY", "CNGD", "BBG0013HRTL0", "pos-cny");
+		seedInstrument("uid-cny-cets", "CNYRUB_TOM", "CNY", "CETS", "BBG0013HRTL0", "pos-cny");
+		gateway.setOperations("acc-cny", List.of(
+				FakeTInvestGateway.op("c1", "OPERATION_TYPE_BUY", Instant.parse("2025-06-01T10:00:00Z"),
+						"uid-cny-cngd", money("-1"), BigDecimal.ONE,
+						List.of(new TInvestTradeData("t1", Instant.parse("2025-06-01T10:00:00Z"), BigDecimal.ONE,
+								new TInvestMoneyAmount(BigDecimal.ONE, "rub")))),
+				FakeTInvestGateway.op("c2", "OPERATION_TYPE_BUY", Instant.parse("2025-06-02T10:00:00Z"),
+						"uid-cny-cets", money("-1"), BigDecimal.ONE,
+						List.of(new TInvestTradeData("t2", Instant.parse("2025-06-02T10:00:00Z"), BigDecimal.ONE,
+								new TInvestMoneyAmount(BigDecimal.ONE, "rub"))))
+		));
+		DiscoveryRunResponse run = run("acc-cny");
+		assertThat(run.unresolvedInstruments()).isEqualTo(2);
+		UUID instrumentId = createInstrument("CNYRUB_TOM", "Китайский юань", "CURRENCY", "RUB");
+
+		var first = instrumentLinkService.linkAndReclassify(new LinkInstrumentRequest(
+				"uid-cny-cngd", instrumentId, "BBG0013HRTL0", "pos-cny", "CNYRUB_TOM", "CNGD", run.id()
+		));
+		assertThat(first.createdNew()).isTrue();
+		assertThat(first.link().figi()).isEqualTo("BBG0013HRTL0");
+		assertThat(first.link().positionUid()).isEqualTo("pos-cny");
+		assertThat(first.link().tickerClassCode()).isEqualTo("CNYRUB_TOM_CNGD");
+
+		var second = instrumentLinkService.linkAndReclassify(new LinkInstrumentRequest(
+				"uid-cny-cets", instrumentId, "BBG0013HRTL0", "pos-cny", "CNYRUB_TOM", "CETS", run.id()
+		));
+		assertThat(second.createdNew()).isTrue();
+		assertThat(second.link().figi()).isEqualTo("BBG0013HRTL0");
+		assertThat(second.link().positionUid()).isEqualTo("pos-cny");
+		assertThat(second.link().tickerClassCode()).isEqualTo("CNYRUB_TOM_CETS");
+		assertThat(second.reclassify().reclassifiedOperations()).isGreaterThanOrEqualTo(1);
+
+		DiscoveryRunResponse after = discoveryService.getRun(run.id());
+		assertThat(after.unresolvedInstruments()).isZero();
+		assertThat(after.mappedOperations()).isEqualTo(2);
+
+		Long figiRows = jdbcTemplate.queryForObject(
+				"""
+						select count(*) from instrument_external_identifier
+						where identifier_type = 'FIGI' and identifier_value = 'BBG0013HRTL0'
+						""",
+				Long.class
+		);
+		Long uidRows = jdbcTemplate.queryForObject(
+				"""
+						select count(*) from instrument_external_identifier
+						where identifier_type = 'INSTRUMENT_UID'
+						  and identifier_value in ('uid-cny-cngd', 'uid-cny-cets')
+						""",
+				Long.class
+		);
+		assertThat(figiRows).isEqualTo(1);
+		assertThat(uidRows).isEqualTo(2);
+
+		var idempotent = instrumentLinkService.linkAndReclassify(new LinkInstrumentRequest(
+				"uid-cny-cets", instrumentId, "BBG0013HRTL0", "pos-cny", "CNYRUB_TOM", "CETS", run.id()
+		));
+		assertThat(idempotent.createdNew()).isFalse();
+		assertThat(idempotent.link().figi()).isEqualTo("BBG0013HRTL0");
+		assertThat(idempotent.link().positionUid()).isEqualTo("pos-cny");
+	}
+
+	@Test
+	void linkingRejectsFigiAlreadyOwnedByAnotherInstrument() throws Exception {
+		UUID first = createInstrument("AAA", "A", "STOCK", "RUB");
+		UUID second = createInstrument("BBB", "B", "STOCK", "RUB");
+		instrumentLinkService.link(new LinkInstrumentRequest(
+				"uid-a", first, "SHARED-FIGI", "pos-a", "AAA", "TQBR"
+		));
+		assertThatThrownBy(() -> instrumentLinkService.link(new LinkInstrumentRequest(
+				"uid-b", second, "SHARED-FIGI", "pos-b", "BBB", "TQBR"
+		)))
+				.isInstanceOf(DomainException.class)
+				.extracting(ex -> ((DomainException) ex).getCode())
+				.isEqualTo(TInvestErrorCodes.T_INVEST_INSTRUMENT_LINK_EXISTS);
+	}
+
+	@Test
 	void apiCallsHappenOutsideDbTransactionAndFailedLeavesNoEvidenceRows() {
 		seedAccount("acc-tx");
 		gateway.operationsError(new DomainException(TInvestErrorCodes.T_INVEST_API_UNAVAILABLE, "down", 502));
@@ -354,8 +435,19 @@ class TInvestDiscoveryHardenIntegrationTest {
 	}
 
 	private void seedInstrument(String uid, String ticker, String name) {
+		seedInstrument(uid, ticker, name, "TQBR", "FIGI-" + uid, "pos-" + uid);
+	}
+
+	private void seedInstrument(
+			String uid,
+			String ticker,
+			String name,
+			String classCode,
+			String figi,
+			String positionUid
+	) {
 		gateway.addInstrument(new TInvestInstrumentData(
-				uid, "pos-" + uid, "FIGI-" + uid, ticker, "TQBR", name, "share", "rub", 1, true,
+				uid, positionUid, figi, ticker, classCode, name, "share", "rub", 1, true,
 				"SECURITY_TRADING_STATUS_NORMAL_TRADING"
 		));
 	}
