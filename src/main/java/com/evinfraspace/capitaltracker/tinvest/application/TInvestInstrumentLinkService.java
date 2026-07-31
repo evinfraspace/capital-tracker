@@ -78,6 +78,17 @@ public class TInvestInstrumentLinkService {
 		return result;
 	}
 
+	@Transactional(readOnly = true)
+	public Map<String, UUID> findAllLinkedInstrumentUids() {
+		Map<String, UUID> result = new HashMap<>();
+		identifierRepository.findBySourceAndIdentifierType(
+						ExternalBrokerSource.T_INVESTMENTS,
+						ExternalIdentifierType.INSTRUMENT_UID
+				)
+				.forEach(id -> result.put(id.getIdentifierValue(), id.getInstrumentId()));
+		return result;
+	}
+
 	@Transactional
 	public InstrumentLinkResponse link(LinkInstrumentRequest request) {
 		return linkAndReclassify(request).link();

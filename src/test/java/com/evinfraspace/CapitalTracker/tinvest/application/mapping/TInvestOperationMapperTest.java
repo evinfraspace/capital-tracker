@@ -95,6 +95,23 @@ class TInvestOperationMapperTest {
 	}
 
 	@Test
+	void buyWithSettlementOnlyPaymentStillMapsVariantBFee() throws Exception {
+		TInvestMappingResult.Mapped mapped = mapped(
+				mapper.map(fixture("buy-payment-settlement-only-rub.json"), context(), 11)
+		);
+		assertThat(mapped.operations()).hasSize(2);
+		NormalizedImportOperation parent = mapped.operations().get(0);
+		NormalizedImportOperation fee = mapped.operations().get(1);
+		assertThat(parent.type()).isEqualTo(OperationType.BUY);
+		assertThat(parent.quantity()).isEqualByComparingTo("10");
+		assertThat(parent.unitPrice()).isEqualByComparingTo("100.50");
+		assertThat(parent.fee()).isEqualByComparingTo("0.00");
+		assertThat(fee.type()).isEqualTo(OperationType.FEE);
+		assertThat(fee.amount()).isEqualByComparingTo("0.50");
+		assertThat(fee.parentSourceOperationId()).isEqualTo(parent.sourceOperationId());
+	}
+
+	@Test
 	void linkedIncomeFixtureMapsInstrument() throws Exception {
 		NormalizedImportOperation row = mapped(mapper.map(fixture("dividend-rub.json"), context(), 10))
 				.operations().getFirst();
@@ -106,19 +123,39 @@ class TInvestOperationMapperTest {
 
 	@Test
 	void fixturesCoverReviewIgnoredAndErrorOutcomes() throws Exception {
-		assertThat(mapper.map(fixture("multi-trade-review.json"), context(), 0))
-				.isInstanceOf(TInvestMappingResult.RequiresReview.class);
 		assertThat(mapper.map(fixture("tax-refund-review.json"), context(), 1))
 				.isInstanceOf(TInvestMappingResult.RequiresReview.class);
 		TInvestMappingResult.RequiresReview mismatch = (TInvestMappingResult.RequiresReview)
 				mapper.map(fixture("buy-payment-mismatch-review.json"), context(), 2);
-		assertThat(mismatch.reason()).contains("does not match expected");
+		assertThat(mismatch.reason()).contains("does not match settlement");
+		assertThat(mismatch.reason()).contains("cash-inclusive");
 		assertThat(mapper.map(fixture("canceled-ignored.json"), context(), 2))
+				.isInstanceOf(TInvestMappingResult.Ignored.class);
+		assertThat(mapper.map(fixture("child-broker-fee-ignored.json"), context(), 4))
 				.isInstanceOf(TInvestMappingResult.Ignored.class);
 		TInvestMappingResult.MappingError error = (TInvestMappingResult.MappingError)
 				mapper.map(fixture("unsupported-currency-error.json"), context(), 3);
 		assertThat(error.code()).isEqualTo("UNSUPPORTED_CURRENCY");
 		assertThat(error.message()).contains("chf");
+	}
+
+	@Test
+	void multiTradeBuyMapsParentAndVariantBFee() throws Exception {
+		TInvestMappingResult.Mapped mapped = mapped(mapper.map(fixture("multi-trade-buy-rub.json"), context(), 12));
+		assertThat(mapped.operations()).hasSize(2);
+		assertThat(mapped.operations().get(0).type()).isEqualTo(OperationType.BUY);
+		assertThat(mapped.operations().get(0).quantity()).isEqualByComparingTo("2");
+		assertThat(mapped.operations().get(0).unitPrice()).isEqualByComparingTo("100.50");
+		assertThat(mapped.operations().get(1).type()).isEqualTo(OperationType.FEE);
+		assertThat(mapped.operations().get(1).amount()).isEqualByComparingTo("0.60");
+	}
+
+	@Test
+	void buyCardMapsLikeOrdinaryBuy() throws Exception {
+		TInvestMappingResult.Mapped mapped = mapped(mapper.map(fixture("buy-card-rub.json"), context(), 13));
+		assertThat(mapped.operations()).hasSize(2);
+		assertThat(mapped.operations().get(0).type()).isEqualTo(OperationType.BUY);
+		assertThat(mapped.operations().get(1).type()).isEqualTo(OperationType.FEE);
 	}
 
 	@Test
@@ -144,7 +181,8 @@ class TInvestOperationMapperTest {
 		List<TInvestOperationData> fixtures = List.of(
 				fixture("deposit-rub.json"),
 				fixture("buy-single-trade-rub.json"),
-				fixture("multi-trade-review.json"),
+				fixture("multi-trade-buy-rub.json"),
+				fixture("child-broker-fee-ignored.json"),
 				fixture("canceled-ignored.json"),
 				fixture("unsupported-currency-error.json")
 		);
@@ -152,18 +190,17 @@ class TInvestOperationMapperTest {
 
 		assertThat(result.batch().accountId()).isEqualTo(ACCOUNT_ID);
 		assertThat(result.batch().source()).isEqualTo(OperationSource.T_INVESTMENTS);
-		assertThat(result.batch().operations()).hasSize(3);
-		assertThat(result.statistics().inputOperations()).isEqualTo(5);
-		assertThat(result.statistics().outputRows()).isEqualTo(3);
-		assertThat(result.statistics().mapped()).isEqualTo(2);
-		assertThat(result.statistics().requiresReview()).isEqualTo(1);
-		assertThat(result.statistics().ignored()).isEqualTo(1);
+		assertThat(result.batch().operations()).hasSize(5);
+		assertThat(result.statistics().inputOperations()).isEqualTo(6);
+		assertThat(result.statistics().outputRows()).isEqualTo(5);
+		assertThat(result.statistics().mapped()).isEqualTo(3);
+		assertThat(result.statistics().requiresReview()).isZero();
+		assertThat(result.statistics().ignored()).isEqualTo(2);
 		assertThat(result.statistics().mappingErrors()).isEqualTo(1);
 		assertThat(result.statistics().mappedByType())
 				.containsEntry(OperationType.DEPOSIT, 1)
-				.containsEntry(OperationType.BUY, 1)
-				.containsEntry(OperationType.FEE, 1);
-		assertThat(result.statistics().reviewReasons()).hasSize(1);
+				.containsEntry(OperationType.BUY, 2)
+				.containsEntry(OperationType.FEE, 2);
 		assertThat(result.statistics().errorCodes()).containsEntry("UNSUPPORTED_CURRENCY", 1);
 	}
 

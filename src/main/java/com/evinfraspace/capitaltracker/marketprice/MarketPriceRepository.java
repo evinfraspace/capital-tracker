@@ -12,6 +12,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface MarketPriceRepository extends JpaRepository<MarketPrice, UUID> {
 
+	Optional<MarketPrice> findByInstrumentIdAndPriceDate(UUID instrumentId, LocalDate priceDate);
+
 	boolean existsByInstrumentIdAndPriceDate(UUID instrumentId, LocalDate priceDate);
 
 	Optional<MarketPrice> findFirstByInstrumentIdAndPriceDateLessThanEqualOrderByPriceDateDesc(

@@ -36,4 +36,20 @@ public interface TInvestGateway {
 	);
 
 	TInvestInstrumentData getInstrument(String instrumentUid);
+
+	/**
+	 * Fetches daily candles for an instrument.
+	 * <p>
+	 * Period semantics match {@link #getOperations}: half-open
+	 * {@code [fromInclusive, toExclusive)}. Implementations convert the upper bound
+	 * for the T-Invest inclusive {@code to} if required.
+	 * <p>
+	 * Callers should request manageable windows (e.g. up to ~1 year for DAY interval);
+	 * application services chunk longer ranges.
+	 */
+	List<TInvestCandleData> getDailyCandles(
+			String instrumentUid,
+			Instant fromInclusive,
+			Instant toExclusive
+	);
 }

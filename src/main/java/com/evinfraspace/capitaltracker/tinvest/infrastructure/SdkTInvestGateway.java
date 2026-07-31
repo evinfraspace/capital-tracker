@@ -17,6 +17,7 @@ import com.evinfraspace.CapitalTracker.config.CapitalTrackerProperties;
 import com.evinfraspace.CapitalTracker.tinvest.TInvestErrorCodes;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestDiscoveryErrorClassifier;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestAccountData;
+import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestCandleData;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestGateway;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestInstrumentData;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestMoneyAmount;
@@ -29,20 +30,26 @@ import com.google.protobuf.Timestamp;
 import ru.tinkoff.piapi.contract.v1.AccessLevel;
 import ru.tinkoff.piapi.contract.v1.Account;
 import ru.tinkoff.piapi.contract.v1.AccountStatus;
+import ru.tinkoff.piapi.contract.v1.CandleInterval;
 import ru.tinkoff.piapi.contract.v1.GetAccountsRequest;
 import ru.tinkoff.piapi.contract.v1.GetAccountsResponse;
+import ru.tinkoff.piapi.contract.v1.GetCandlesRequest;
+import ru.tinkoff.piapi.contract.v1.GetCandlesResponse;
 import ru.tinkoff.piapi.contract.v1.GetOperationsByCursorRequest;
 import ru.tinkoff.piapi.contract.v1.GetOperationsByCursorResponse;
+import ru.tinkoff.piapi.contract.v1.HistoricCandle;
 import ru.tinkoff.piapi.contract.v1.Instrument;
 import ru.tinkoff.piapi.contract.v1.InstrumentIdType;
 import ru.tinkoff.piapi.contract.v1.InstrumentRequest;
 import ru.tinkoff.piapi.contract.v1.InstrumentResponse;
 import ru.tinkoff.piapi.contract.v1.InstrumentsServiceGrpc;
+import ru.tinkoff.piapi.contract.v1.MarketDataServiceGrpc;
 import ru.tinkoff.piapi.contract.v1.MoneyValue;
 import ru.tinkoff.piapi.contract.v1.OperationItem;
 import ru.tinkoff.piapi.contract.v1.OperationItemTrade;
 import ru.tinkoff.piapi.contract.v1.OperationState;
 import ru.tinkoff.piapi.contract.v1.OperationsServiceGrpc;
+import ru.tinkoff.piapi.contract.v1.Quotation;
 import ru.tinkoff.piapi.contract.v1.UsersServiceGrpc;
 import ru.ttech.piapi.core.connector.ConnectorConfiguration;
 import ru.ttech.piapi.core.connector.ServiceStubFactory;
@@ -63,6 +70,7 @@ public class SdkTInvestGateway implements TInvestGateway {
 	private final SyncStubWrapper<UsersServiceGrpc.UsersServiceBlockingStub> users;
 	private final SyncStubWrapper<OperationsServiceGrpc.OperationsServiceBlockingStub> operations;
 	private final SyncStubWrapper<InstrumentsServiceGrpc.InstrumentsServiceBlockingStub> instruments;
+	private final SyncStubWrapper<MarketDataServiceGrpc.MarketDataServiceBlockingStub> marketData;
 	private final TInvestDiagnosticPayloadBuilder diagnosticPayloadBuilder;
 
 	public SdkTInvestGateway(CapitalTrackerProperties.TInvestProperties properties) {
@@ -77,6 +85,7 @@ public class SdkTInvestGateway implements TInvestGateway {
 		this.users = factory.newSyncService(UsersServiceGrpc::newBlockingStub);
 		this.operations = factory.newSyncService(OperationsServiceGrpc::newBlockingStub);
 		this.instruments = factory.newSyncService(InstrumentsServiceGrpc::newBlockingStub);
+		this.marketData = factory.newSyncService(MarketDataServiceGrpc::newBlockingStub);
 		this.diagnosticPayloadBuilder = new TInvestDiagnosticPayloadBuilder(properties.getMaxRawPayloadLength());
 	}
 
@@ -208,6 +217,51 @@ public class SdkTInvestGateway implements TInvestGateway {
 					HttpStatus.BAD_GATEWAY.value()
 			);
 		}
+	}
+
+	@Override
+	public List<TInvestCandleData> getDailyCandles(
+			String instrumentUid,
+			Instant fromInclusive,
+			Instant toExclusive
+	) {
+		if (instrumentUid == null || instrumentUid.isBlank()) {
+			throw new DomainException(
+					TInvestErrorCodes.INSTRUMENT_UID_MISSING,
+					"Instrument UID is missing",
+					HttpStatus.BAD_REQUEST.value()
+			);
+		}
+		if (fromInclusive == null || toExclusive == null || !toExclusive.isAfter(fromInclusive)) {
+			throw new DomainException(
+					TInvestErrorCodes.T_INVEST_INVALID_RESPONSE,
+					"Candle period must satisfy from < to",
+					HttpStatus.BAD_REQUEST.value()
+			);
+		}
+		GetCandlesRequest.Builder builder = GetCandlesRequest.newBuilder()
+				.setInstrumentId(instrumentUid.trim())
+				.setInterval(CandleInterval.CANDLE_INTERVAL_DAY)
+				.setFrom(TInvestOperationsPeriodMapper.toTimestamp(fromInclusive));
+		Instant toInclusive = TInvestOperationsPeriodMapper.toInclusiveUpperBound(toExclusive);
+		builder.setTo(TInvestOperationsPeriodMapper.toTimestamp(toInclusive));
+
+		GetCandlesResponse response = callWithRetry(
+				() -> marketData.callSyncMethod(stub -> stub.getCandles(builder.build()))
+		);
+		List<TInvestCandleData> result = new ArrayList<>();
+		for (HistoricCandle candle : response.getCandlesList()) {
+			if (!candle.hasClose() || !candle.hasTime()) {
+				continue;
+			}
+			Quotation close = candle.getClose();
+			result.add(new TInvestCandleData(
+					toInstant(candle.getTime()),
+					TInvestMoneyMapper.toBigDecimal(close.getUnits(), close.getNano()),
+					candle.getIsComplete()
+			));
+		}
+		return List.copyOf(result);
 	}
 
 	private TInvestOperationData mapOperation(OperationItem item) {

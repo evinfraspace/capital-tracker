@@ -711,7 +711,7 @@ class MulticurrencySettlementIntegrationTest {
 	}
 
 	@Test
-	void parentSellInlineFeePlusEqualChildFee_duplicateFeeNotConfirmable() throws Exception {
+	void parentSellInlineFeePlusEqualChildFee_duplicateFeeMarkedConflict_batchStillConfirmable() throws Exception {
 		UUID accountId = createAccount("Dup fee", "OTHER", "RUB");
 		UUID instrumentId = createInstrument("DUPF", "Dup Fee Stock", "STOCK", "RUB");
 
@@ -763,7 +763,8 @@ class MulticurrencySettlementIntegrationTest {
 								]
 								""".formatted(instrumentId, instrumentId))))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.confirmable").value(false))
+				.andExpect(jsonPath("$.confirmable").value(true))
+				.andExpect(jsonPath("$.newItems").value(2))
 				.andExpect(jsonPath("$.items[2].errorCode").value("DUPLICATE_FEE_REPRESENTATION"))
 				.andExpect(jsonPath("$.items[3].errorCode").value("DUPLICATE_FEE_REPRESENTATION"));
 
@@ -1178,7 +1179,8 @@ class MulticurrencySettlementIntegrationTest {
 								]
 								""".formatted(instrumentId, instrumentId))))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.confirmable").value(false))
+				.andExpect(jsonPath("$.confirmable").value(true))
+				.andExpect(jsonPath("$.newItems").value(2))
 				.andExpect(jsonPath("$.items[2].errorCode").value("DUPLICATE_FEE_REPRESENTATION"))
 				.andExpect(jsonPath("$.items[3].errorCode").value("DUPLICATE_FEE_REPRESENTATION"))
 				.andExpect(jsonPath("$.items[2].fee").value(128.17));

@@ -60,6 +60,8 @@ Inline fee + equal child FEE → `DUPLICATE_FEE_REPRESENTATION` (Variant B / sta
 ### OperationImportBatch / OperationImportItem
 Сессия preview/confirm и строки пакета. Статусы batch: `PREVIEWED` / `CONFIRMED` / `FAILED` / `CANCELLED`.
 Статусы строк: `NEW` / `DUPLICATE` / `INVALID` / `CONFLICT` / `IMPORTED`.
+`confirmable = newItems > 0` **или** нет `INVALID`/`CONFLICT` (noop confirm для одних дубликатов).
+Confirm импортирует только `NEW`; проблемные строки остаются вне портфеля.
 
 После успешной monetary-нормализации preview сохраняет в item полный результат `OperationMonetaryNormalizer`
 (`quantity`, `unitPrice`, `amount`, `accruedInterest`, `settlementAmount`, `fee`). Preview response

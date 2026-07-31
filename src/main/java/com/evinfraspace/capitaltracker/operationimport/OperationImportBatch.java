@@ -206,7 +206,9 @@ public class OperationImportBatch {
 		this.duplicateItems = duplicateItems;
 		this.invalidItems = invalidItems;
 		this.conflictItems = conflictItems;
-		this.confirmable = invalidItems == 0 && conflictItems == 0;
+		// Partial import: NEW rows can be confirmed even when INVALID/CONFLICT remain.
+		// All-duplicate (or empty) batches stay confirmable as a no-op confirm.
+		this.confirmable = newItems > 0 || (invalidItems == 0 && conflictItems == 0);
 		if (this.confirmable) {
 			this.errorCode = null;
 			this.errorMessage = null;

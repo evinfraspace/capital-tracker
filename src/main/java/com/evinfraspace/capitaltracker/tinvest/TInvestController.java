@@ -20,6 +20,7 @@ import com.evinfraspace.CapitalTracker.tinvest.application.TInvestAccountService
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestDiscoveryService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestImportService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestInstrumentLinkService;
+import com.evinfraspace.CapitalTracker.tinvest.application.TInvestMarketPriceSyncService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestStatusService;
 import com.evinfraspace.CapitalTracker.tinvest.domain.InstrumentFetchStatus;
 import com.evinfraspace.CapitalTracker.tinvest.domain.MappingStatus;
@@ -31,6 +32,8 @@ import com.evinfraspace.CapitalTracker.tinvest.dto.InstrumentLinkReclassifyRespo
 import com.evinfraspace.CapitalTracker.tinvest.dto.LinkExternalAccountRequest;
 import com.evinfraspace.CapitalTracker.tinvest.dto.LinkInstrumentRequest;
 import com.evinfraspace.CapitalTracker.tinvest.dto.OperationTypeSummaryResponse;
+import com.evinfraspace.CapitalTracker.tinvest.dto.SyncMarketPricesRequest;
+import com.evinfraspace.CapitalTracker.tinvest.dto.SyncMarketPricesResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.TInvestAccountResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.TInvestImportPreviewResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.TInvestStatusResponse;
@@ -48,19 +51,22 @@ public class TInvestController {
 	private final TInvestDiscoveryService discoveryService;
 	private final TInvestInstrumentLinkService instrumentLinkService;
 	private final TInvestImportService importService;
+	private final TInvestMarketPriceSyncService marketPriceSyncService;
 
 	public TInvestController(
 			TInvestStatusService statusService,
 			TInvestAccountService accountService,
 			TInvestDiscoveryService discoveryService,
 			TInvestInstrumentLinkService instrumentLinkService,
-			TInvestImportService importService
+			TInvestImportService importService,
+			TInvestMarketPriceSyncService marketPriceSyncService
 	) {
 		this.statusService = statusService;
 		this.accountService = accountService;
 		this.discoveryService = discoveryService;
 		this.instrumentLinkService = instrumentLinkService;
 		this.importService = importService;
+		this.marketPriceSyncService = marketPriceSyncService;
 	}
 
 	@GetMapping("/status")
@@ -91,6 +97,11 @@ public class TInvestController {
 	@PostMapping("/discovery-runs/{runId}/import-preview")
 	public TInvestImportPreviewResponse previewImport(@PathVariable UUID runId) {
 		return TInvestImportPreviewResponse.from(importService.previewDiscoveryRun(runId));
+	}
+
+	@PostMapping("/market-prices/sync")
+	public SyncMarketPricesResponse syncMarketPrices(@Valid @RequestBody SyncMarketPricesRequest request) {
+		return marketPriceSyncService.sync(request);
 	}
 
 	@GetMapping("/discovery-runs/{runId}")

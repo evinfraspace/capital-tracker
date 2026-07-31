@@ -1,5 +1,6 @@
 package com.evinfraspace.CapitalTracker.tinvest.infrastructure;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
@@ -7,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import com.evinfraspace.CapitalTracker.common.error.DomainException;
 import com.evinfraspace.CapitalTracker.tinvest.TInvestErrorCodes;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestAccountData;
+import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestCandleData;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestGateway;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestInstrumentData;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestOperationsPage;
@@ -60,6 +62,15 @@ public final class DisabledTInvestGateway implements TInvestGateway {
 
 	@Override
 	public TInvestInstrumentData getInstrument(String instrumentUid) {
+		throw error();
+	}
+
+	@Override
+	public List<TInvestCandleData> getDailyCandles(
+			String instrumentUid,
+			Instant fromInclusive,
+			Instant toExclusive
+	) {
 		throw error();
 	}
 

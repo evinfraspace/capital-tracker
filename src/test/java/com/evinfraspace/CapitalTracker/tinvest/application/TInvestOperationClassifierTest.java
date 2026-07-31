@@ -117,7 +117,7 @@ class TInvestOperationClassifierTest {
 	}
 
 	@Test
-	void multipleTradesRequireReview() {
+	void multipleTradesMapAsCandidateUsingParentAggregates() {
 		var operation = new TInvestOperationData(
 				null, "1", null, "OPERATION_TYPE_BUY", null, "OPERATION_STATE_EXECUTED", null,
 				Instant.parse("2025-01-01T10:00:00Z"), "uid-1", null, null, null, null,
@@ -135,11 +135,12 @@ class TInvestOperationClassifierTest {
 				false
 		);
 		var result = TInvestOperationClassifier.classify(operation, true);
-		assertThat(result.status()).isEqualTo(MappingStatus.REQUIRES_REVIEW);
+		assertThat(result.status()).isEqualTo(MappingStatus.MAPPED_CANDIDATE);
+		assertThat(result.suggestedType()).isEqualTo(OperationType.BUY);
 	}
 
 	@Test
-	void operationWithChildrenRequiresReview() {
+	void operationWithChildrenMapsAsCandidate() {
 		var operation = new TInvestOperationData(
 				null, "1", null, "OPERATION_TYPE_BUY", null, "OPERATION_STATE_EXECUTED", null,
 				Instant.parse("2025-01-01T10:00:00Z"), "uid-1", null, null, null, null,
@@ -153,21 +154,20 @@ class TInvestOperationClassifierTest {
 				false
 		);
 		assertThat(TInvestOperationClassifier.classify(operation, true).status())
-				.isEqualTo(MappingStatus.REQUIRES_REVIEW);
+				.isEqualTo(MappingStatus.MAPPED_CANDIDATE);
 	}
 
 	@Test
-	void buyCardRequiresReview() {
+	void buyCardMapsLikeBuy() {
 		var result = TInvestOperationClassifier.classify(trade("OPERATION_TYPE_BUY_CARD", "uid-1"), true);
-		assertThat(result.status()).isEqualTo(MappingStatus.REQUIRES_REVIEW);
+		assertThat(result.status()).isEqualTo(MappingStatus.MAPPED_CANDIDATE);
 		assertThat(result.suggestedType()).isEqualTo(OperationType.BUY);
-		assertThat(result.message()).containsIgnoringCase("card");
 	}
 
 	@Test
-	void sellCardRequiresReview() {
+	void sellCardMapsLikeSell() {
 		var result = TInvestOperationClassifier.classify(trade("OPERATION_TYPE_SELL_CARD", "uid-1"), true);
-		assertThat(result.status()).isEqualTo(MappingStatus.REQUIRES_REVIEW);
+		assertThat(result.status()).isEqualTo(MappingStatus.MAPPED_CANDIDATE);
 		assertThat(result.suggestedType()).isEqualTo(OperationType.SELL);
 	}
 

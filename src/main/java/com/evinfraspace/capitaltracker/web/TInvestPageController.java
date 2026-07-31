@@ -22,6 +22,7 @@ import com.evinfraspace.CapitalTracker.tinvest.application.TInvestAccountService
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestDiscoveryService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestImportService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestInstrumentLinkService;
+import com.evinfraspace.CapitalTracker.tinvest.application.TInvestMarketPriceSyncService;
 import com.evinfraspace.CapitalTracker.tinvest.application.TInvestStatusService;
 import com.evinfraspace.CapitalTracker.tinvest.domain.InstrumentFetchStatus;
 import com.evinfraspace.CapitalTracker.tinvest.domain.MappingStatus;
@@ -31,6 +32,8 @@ import com.evinfraspace.CapitalTracker.tinvest.dto.DiscoveredOperationResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.DiscoveryRunResponse;
 import com.evinfraspace.CapitalTracker.tinvest.dto.LinkExternalAccountRequest;
 import com.evinfraspace.CapitalTracker.tinvest.dto.LinkInstrumentRequest;
+import com.evinfraspace.CapitalTracker.tinvest.dto.SyncMarketPricesRequest;
+import com.evinfraspace.CapitalTracker.tinvest.dto.SyncMarketPricesResponse;
 
 @Controller
 @RequestMapping("/t-invest")
@@ -41,6 +44,7 @@ public class TInvestPageController {
 	private final TInvestDiscoveryService discoveryService;
 	private final TInvestImportService importService;
 	private final TInvestInstrumentLinkService instrumentLinkService;
+	private final TInvestMarketPriceSyncService marketPriceSyncService;
 	private final BrokerAccountService brokerAccountService;
 	private final InstrumentService instrumentService;
 	private final ZoneId appTimeZone;
@@ -51,6 +55,7 @@ public class TInvestPageController {
 			TInvestDiscoveryService discoveryService,
 			TInvestImportService importService,
 			TInvestInstrumentLinkService instrumentLinkService,
+			TInvestMarketPriceSyncService marketPriceSyncService,
 			BrokerAccountService brokerAccountService,
 			InstrumentService instrumentService,
 			ZoneId appTimeZone
@@ -60,6 +65,7 @@ public class TInvestPageController {
 		this.discoveryService = discoveryService;
 		this.importService = importService;
 		this.instrumentLinkService = instrumentLinkService;
+		this.marketPriceSyncService = marketPriceSyncService;
 		this.brokerAccountService = brokerAccountService;
 		this.instrumentService = instrumentService;
 		this.appTimeZone = appTimeZone;
@@ -210,6 +216,43 @@ public class TInvestPageController {
 		return "redirect:/t-invest";
 	}
 
+	@PostMapping("/market-prices/sync")
+	public String syncMarketPrices(
+			@RequestParam LocalDate fromDate,
+			@RequestParam LocalDate toDate,
+			RedirectAttributes redirectAttributes
+	) {
+		try {
+			SyncMarketPricesResponse result = marketPriceSyncService.sync(
+					new SyncMarketPricesRequest(fromDate, toDate, null)
+			);
+			redirectAttributes.addFlashAttribute(
+					"successMessage",
+					"Цены загружены: инструментов " + result.instrumentsSynced()
+							+ "/" + result.instrumentsRequested()
+							+ ", вставлено " + result.pricesInserted()
+							+ ", пропущено " + result.pricesSkipped()
+							+ (result.instrumentsFailed() > 0
+							? ", ошибок " + result.instrumentsFailed()
+							: "")
+			);
+			if (result.instrumentsFailed() > 0 && !result.failures().isEmpty()) {
+				var first = result.failures().getFirst();
+				redirectAttributes.addFlashAttribute(
+						"errorMessage",
+						"Часть инструментов не загрузилась, например "
+								+ first.instrumentUid() + ": " + first.message()
+				);
+				redirectAttributes.addFlashAttribute("errorCode", first.code());
+			}
+		}
+		catch (DomainException ex) {
+			redirectAttributes.addFlashAttribute("errorMessage", ex.getMessage());
+			redirectAttributes.addFlashAttribute("errorCode", ex.getCode());
+		}
+		return "redirect:/t-invest";
+	}
+
 	@PostMapping("/discovery-runs/import-preview")
 	public String previewImport(
 			@RequestParam UUID runId,
@@ -221,7 +264,8 @@ public class TInvestPageController {
 				var statistics = result.mapping().statistics();
 				redirectAttributes.addFlashAttribute(
 						"errorMessage",
-						"Нет операций для preview: review=" + statistics.requiresReview()
+						"Нет операций для preview: mapped=" + statistics.mapped()
+								+ ", review=" + statistics.requiresReview()
 								+ ", ignored=" + statistics.ignored()
 								+ ", errors=" + statistics.mappingErrors()
 				);
@@ -234,6 +278,7 @@ public class TInvestPageController {
 					"successMessage",
 					"T-Invest preview создан: mapped=" + result.mapping().statistics().mapped()
 							+ ", review=" + result.mapping().statistics().requiresReview()
+							+ ", ignored=" + result.mapping().statistics().ignored()
 			);
 			return "redirect:/imports";
 		}

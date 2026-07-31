@@ -82,6 +82,15 @@ CapitalTracker persists **one** `PortfolioOperation` for the aggregated BUY/SELL
 * quantity / price / notional / accrued / settlement / fee at the parent level;
 * multi-trade detail stays in **adapter evidence** (discovery tables), not as multiple portfolio rows.
 
+T-Invest mapper checks:
+
+```text
+sum(trade.qty) == parent.qty
+money(sum(trade.qty × trade.price)) == money(parent.qty × parent.price)
+```
+
+Per-leg price equality with parent price is **not** required (API rounding).
+
 ## Adapter verification (future broker import)
 
 Before mapping to `NormalizedImportBatch`, the adapter must verify:
@@ -93,6 +102,15 @@ sum(trade.qty × trade.price) + accruedInterest == settlementAmount
 
 (Exact money rounding rules belong to the adapter; the domain then re-validates `amount` / `settlementAmount` invariants.)
 
+For T-Invest BUY/SELL payment reconciliation the mapper accepts either:
+
+```text
+|payment| == settlement                         // settlement-only (common live payload)
+|payment| == settlement ± commission            // cash-inclusive (+ BUY / − SELL)
+```
+
+Commission is still imported as **Variant B** child `FEE` (`parent fee = 0`), regardless of which payment shape matched.
+
 ## Duplicate fee representation
 
 Two ways to represent commission:
@@ -102,7 +120,7 @@ Two ways to represent commission:
 | **A — inline fee** | Parent BUY/SELL has `fee > 0`; no child FEE with the same amount. |
 | **B — standalone FEE** | Parent `fee = 0` (or omitted); a child `FEE` row with `parentSourceOperationId` / `parentExternalId`. **Preferred for T-Invest.** |
 
-**Conflict:** parent has inline `fee > 0` **and** a child `FEE` with the **same currency and equal amount** → `DUPLICATE_FEE_REPRESENTATION` (both rows `CONFLICT`). Batch is not confirmable; no `PortfolioOperation` is created for those rows.
+**Conflict:** parent has inline `fee > 0` **and** a child `FEE` with the **same currency and equal amount** → `DUPLICATE_FEE_REPRESENTATION` (both rows `CONFLICT`). Those rows are not imported; the batch stays confirmable if other `NEW` rows remain (partial confirm).
 
 Parent `fee = 0` + child FEE → valid (Variant B).
 

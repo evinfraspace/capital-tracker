@@ -27,4 +27,9 @@ public interface InstrumentExternalIdentifierRepository extends JpaRepository<In
 	);
 
 	List<InstrumentExternalIdentifier> findByInstrumentId(UUID instrumentId);
+
+	List<InstrumentExternalIdentifier> findBySourceAndIdentifierType(
+			ExternalBrokerSource source,
+			ExternalIdentifierType identifierType
+	);
 }

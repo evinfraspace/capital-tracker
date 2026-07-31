@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestAccountData;
+import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestCandleData;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestGateway;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestInstrumentData;
 import com.evinfraspace.CapitalTracker.tinvest.domain.TInvestMoneyAmount;
@@ -28,11 +29,14 @@ public class FakeTInvestGateway implements TInvestGateway {
 	private final List<TInvestAccountData> accounts = new ArrayList<>();
 	private final Map<String, TInvestInstrumentData> instruments = new LinkedHashMap<>();
 	private final Map<String, List<TInvestOperationData>> operationsByAccount = new LinkedHashMap<>();
+	private final Map<String, List<TInvestCandleData>> candlesByInstrument = new LinkedHashMap<>();
 	private final AtomicInteger instrumentFetchCount = new AtomicInteger();
 	private final AtomicInteger operationsFetchCount = new AtomicInteger();
 	private final AtomicInteger accountsFetchCount = new AtomicInteger();
+	private final AtomicInteger candlesFetchCount = new AtomicInteger();
 	private final AtomicBoolean sawActiveTransactionDuringApiCall = new AtomicBoolean(false);
 	private final Map<String, RuntimeException> instrumentErrors = new LinkedHashMap<>();
+	private final Map<String, RuntimeException> candleErrors = new LinkedHashMap<>();
 	private RuntimeException operationsError;
 	private int forcedPageLimit = TInvestGateway.API_MAX_PAGE_LIMIT;
 	private String repeatingCursor;
@@ -43,11 +47,14 @@ public class FakeTInvestGateway implements TInvestGateway {
 		accounts.clear();
 		instruments.clear();
 		operationsByAccount.clear();
+		candlesByInstrument.clear();
 		instrumentErrors.clear();
+		candleErrors.clear();
 		operationsError = null;
 		instrumentFetchCount.set(0);
 		operationsFetchCount.set(0);
 		accountsFetchCount.set(0);
+		candlesFetchCount.set(0);
 		sawActiveTransactionDuringApiCall.set(false);
 		forcedPageLimit = TInvestGateway.API_MAX_PAGE_LIMIT;
 		repeatingCursor = null;
@@ -81,6 +88,16 @@ public class FakeTInvestGateway implements TInvestGateway {
 		return this;
 	}
 
+	public FakeTInvestGateway setCandles(String instrumentUid, List<TInvestCandleData> candles) {
+		candlesByInstrument.put(instrumentUid, List.copyOf(candles));
+		return this;
+	}
+
+	public FakeTInvestGateway candleError(String instrumentUid, RuntimeException error) {
+		candleErrors.put(instrumentUid, error);
+		return this;
+	}
+
 	public FakeTInvestGateway setForcedPageLimit(int forcedPageLimit) {
 		this.forcedPageLimit = forcedPageLimit;
 		return this;
@@ -97,6 +114,10 @@ public class FakeTInvestGateway implements TInvestGateway {
 
 	public int operationsFetchCount() {
 		return operationsFetchCount.get();
+	}
+
+	public int candlesFetchCount() {
+		return candlesFetchCount.get();
 	}
 
 	public boolean sawActiveTransactionDuringApiCall() {
@@ -176,6 +197,28 @@ public class FakeTInvestGateway implements TInvestGateway {
 				throw new IllegalArgumentException("unknown instrument");
 			}
 			return data;
+		});
+	}
+
+	@Override
+	public List<TInvestCandleData> getDailyCandles(
+			String instrumentUid,
+			Instant fromInclusive,
+			Instant toExclusive
+	) {
+		return track(() -> {
+			candlesFetchCount.incrementAndGet();
+			lastFromInclusive = fromInclusive;
+			lastToExclusive = toExclusive;
+			if (candleErrors.containsKey(instrumentUid)) {
+				throw candleErrors.get(instrumentUid);
+			}
+			List<TInvestCandleData> all = candlesByInstrument.getOrDefault(instrumentUid, List.of());
+			return all.stream()
+					.filter(c -> c.time() != null
+							&& !c.time().isBefore(fromInclusive)
+							&& c.time().isBefore(toExclusive))
+					.toList();
 		});
 	}
 

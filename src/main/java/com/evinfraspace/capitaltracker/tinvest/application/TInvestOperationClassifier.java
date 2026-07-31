@@ -89,12 +89,8 @@ public final class TInvestOperationClassifier {
 		if (currenciesMismatch(operation)) {
 			reviewReasons.add("currency mismatch between payment/price/commission/accruedInterest");
 		}
-		if (operation.childOperationsCount() > 0) {
-			reviewReasons.add("has child operations");
-		}
-		if (operation.trades() != null && operation.trades().size() > 1) {
-			reviewReasons.add("multiple trades with ambiguous aggregate amount");
-		}
+		// Child BROKER_FEE rows and multi-trade legs are handled by the import mapper:
+		// parent aggregates + Variant B FEE from commission. Do not force review here.
 
 		String type = normalize(operation.operationType());
 		if (type == null || type.isBlank() || "OPERATION_TYPE_UNSPECIFIED".equals(type)) {
@@ -137,14 +133,10 @@ public final class TInvestOperationClassifier {
 					"OPERATION_TYPE_INPUT_ACQUIRING", "OPERATION_TYPE_OUTPUT_ACQUIRING",
 					"OPERATION_TYPE_INP_MULTI", "OPERATION_TYPE_OUT_MULTI" ->
 					review(null, "SWIFT/acquiring/card multi cash movement requires review", reviewReasons);
-			case "OPERATION_TYPE_BUY" ->
+			case "OPERATION_TYPE_BUY", "OPERATION_TYPE_BUY_CARD" ->
 					tradeCandidate(OperationType.BUY, operation, reviewReasons, "buy");
-			case "OPERATION_TYPE_SELL" ->
+			case "OPERATION_TYPE_SELL", "OPERATION_TYPE_SELL_CARD" ->
 					tradeCandidate(OperationType.SELL, operation, reviewReasons, "sell");
-			case "OPERATION_TYPE_BUY_CARD" ->
-					review(OperationType.BUY, "buy card operation requires review until real fixtures are validated", reviewReasons);
-			case "OPERATION_TYPE_SELL_CARD" ->
-					review(OperationType.SELL, "sell card operation requires review until real fixtures are validated", reviewReasons);
 			case "OPERATION_TYPE_DIVIDEND" ->
 					incomeCandidate(OperationType.DIVIDEND, operation, reviewReasons, "dividend");
 			case "OPERATION_TYPE_DIV_EXT" ->

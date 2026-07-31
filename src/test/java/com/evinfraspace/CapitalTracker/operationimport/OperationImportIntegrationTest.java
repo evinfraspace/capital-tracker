@@ -169,7 +169,7 @@ class OperationImportIntegrationTest {
 				.andExpect(jsonPath("$.items[1].errorCode").value("DUPLICATE_SOURCE_OPERATION_ID"))
 				.andExpect(jsonPath("$.items[2].status").value("DUPLICATE"))
 				.andExpect(jsonPath("$.items[2].errorCode").value("DUPLICATE_EXISTING_OPERATION"))
-				.andExpect(jsonPath("$.confirmable").value(false));
+				.andExpect(jsonPath("$.confirmable").value(true));
 	}
 
 	@Test
@@ -823,7 +823,7 @@ class OperationImportIntegrationTest {
 	}
 
 	@Test
-	void externalId_tieBreaksSameOccurredAtAndSourceOrder_withdrawalBeforeDeposit_rejected() throws Exception {
+	void externalId_tieBreaksSameOccurredAtAndSourceOrder_withdrawalBeforeDeposit_skipsConflict() throws Exception {
 		UUID accountId = createAccount("Import tie fail", "OTHER", "RUB");
 		String ops = """
 				[
@@ -849,15 +849,19 @@ class OperationImportIntegrationTest {
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(previewJson(accountId, null, ops)))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.confirmable").value(false))
+				.andExpect(jsonPath("$.confirmable").value(true))
 				.andExpect(jsonPath("$.items[?(@.sourceOperationId=='a-withdrawal')].errorCode")
 						.value(org.hamcrest.Matchers.hasItem("INSUFFICIENT_CASH")))
+				.andExpect(jsonPath("$.items[?(@.sourceOperationId=='z-deposit')].status")
+						.value(org.hamcrest.Matchers.hasItem("NEW")))
 				.andReturn();
 		UUID batchId = UUID.fromString(objectMapper.readTree(preview.getResponse().getContentAsString()).get("id").asText());
-		long before = operationRepository.countByAccountId(accountId);
 		mockMvc.perform(post("/api/operation-imports/{id}/confirm", batchId))
-				.andExpect(status().isConflict());
-		assertThat(operationRepository.countByAccountId(accountId)).isEqualTo(before);
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMED"));
+		assertThat(operationRepository.findAllByAccountIdOrdered(accountId))
+				.extracting(o -> o.getExternalId())
+				.containsExactly("z-deposit");
 	}
 
 	@Test
@@ -1331,7 +1335,7 @@ class OperationImportIntegrationTest {
 	}
 
 	@Test
-	void timelineAttribution_sameOccurredAt_usesTimelineOrderAndBlocksConfirm() throws Exception {
+	void timelineAttribution_sameOccurredAt_usesTimelineOrderAndSkipsConflictOnConfirm() throws Exception {
 		UUID accountId = createAccount("Attr same time", "OTHER", "RUB");
 		UUID instrumentId = createInstrument("ATTR", "Attr Stock", "STOCK", "RUB");
 		createManualOperation(accountId, "2026-03-01T09:00:00Z", "DEPOSIT", 10000, "attr-base-dep");
@@ -1383,7 +1387,7 @@ class OperationImportIntegrationTest {
 								]
 								""".formatted(instrumentId))))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.confirmable").value(false))
+				.andExpect(jsonPath("$.confirmable").value(true))
 				.andReturn();
 
 		JsonNode body = objectMapper.readTree(preview.getResponse().getContentAsString());
@@ -1406,10 +1410,13 @@ class OperationImportIntegrationTest {
 
 		UUID batchId = UUID.fromString(body.get("id").asText());
 		mockMvc.perform(post("/api/operation-imports/{id}/confirm", batchId))
-				.andExpect(status().isConflict());
-		assertThat(operationRepository.countByAccountId(accountId)).isEqualTo(before);
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMED"));
+		assertThat(operationRepository.countByAccountId(accountId)).isEqualTo(before + 1);
 		assertThat(operationRepository.findAllByAccountIdOrdered(accountId))
-				.noneMatch(o -> "a-breaker".equals(o.getExternalId()) || "z-late-candidate".equals(o.getExternalId()));
+				.noneMatch(o -> "a-breaker".equals(o.getExternalId()));
+		assertThat(operationRepository.findAllByAccountIdOrdered(accountId))
+				.anyMatch(o -> "z-late-candidate".equals(o.getExternalId()));
 	}
 
 	@Test
@@ -1438,7 +1445,7 @@ class OperationImportIntegrationTest {
 								]
 								""")))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.confirmable").value(false))
+				.andExpect(jsonPath("$.confirmable").value(true))
 				.andReturn();
 
 		JsonNode items = objectMapper.readTree(preview.getResponse().getContentAsString()).get("items");
@@ -1451,10 +1458,12 @@ class OperationImportIntegrationTest {
 			}
 		}
 		UUID batchId = UUID.fromString(objectMapper.readTree(preview.getResponse().getContentAsString()).get("id").asText());
-		long before = operationRepository.countByAccountId(accountId);
 		mockMvc.perform(post("/api/operation-imports/{id}/confirm", batchId))
-				.andExpect(status().isConflict());
-		assertThat(operationRepository.countByAccountId(accountId)).isEqualTo(before);
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMED"));
+		assertThat(operationRepository.findAllByAccountIdOrdered(accountId))
+				.extracting(o -> o.getExternalId())
+				.containsExactly("safe-dep");
 	}
 
 	@Test

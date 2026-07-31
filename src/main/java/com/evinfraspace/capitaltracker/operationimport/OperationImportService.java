@@ -50,7 +50,10 @@ import com.evinfraspace.CapitalTracker.portfolio.PortfolioTimelineValidator.Time
  *
  * <p>Broker adapters convert external data into {@link NormalizedImportBatch} and call this
  * service directly. Preview never creates {@link PortfolioOperation}; confirm re-validates
- * under account + batch locks and persists atomically.
+ * under account + batch locks and persists {@code NEW} rows only (partial confirm).
+ * {@code INVALID}/{@code CONFLICT}/{@code DUPLICATE} rows stay out of the portfolio.
+ * A batch is confirmable when at least one {@code NEW} row remains after validation,
+ * or when there are no {@code INVALID}/{@code CONFLICT} rows (all-duplicate no-op confirm).
  *
  * <p>Timeline order (preview, confirm, and persisted history) is always
  * {@link PortfolioTimelineValidator#TIMELINE_ORDER}:
@@ -218,6 +221,7 @@ public class OperationImportService {
 		}
 
 		applyDuplicateFeeProtection(account.getId(), batch.getSource(), items);
+		applyTimelineValidation(account.getId(), openingState, batch, items);
 
 		List<OperationImportItem> newItems = items.stream()
 				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
@@ -244,16 +248,43 @@ public class OperationImportService {
 		merged.addAll(existing);
 		merged.addAll(toSave);
 
-		TimelineFailure failure = timelineValidator.findFirstFailure(openingState, merged);
-		if (failure != null) {
+		// Peel timeline failures until the remaining NEW set is consistent (partial confirm).
+		while (!toSave.isEmpty()) {
+			TimelineFailure failure = timelineValidator.findFirstFailure(openingState, merged);
+			if (failure == null) {
+				break;
+			}
+			int conflictBefore = (int) items.stream().filter(i -> i.getStatus() == ImportItemStatus.CONFLICT).count();
 			attributeTimelineFailure(failure, byOperationId, toSave);
+			int conflictAfter = (int) items.stream().filter(i -> i.getStatus() == ImportItemStatus.CONFLICT).count();
+			if (conflictAfter <= conflictBefore) {
+				break;
+			}
+			newItems = items.stream().filter(i -> i.getStatus() == ImportItemStatus.NEW).toList();
+			toSave = new ArrayList<>(newItems.size());
+			byOperationId = new LinkedHashMap<>();
+			for (OperationImportItem item : newItems) {
+				UUID operationId = UUID.randomUUID();
+				PortfolioOperation operation = toPortfolioOperation(
+						operationId,
+						account.getId(),
+						batch,
+						item,
+						createdAt
+				);
+				toSave.add(operation);
+				byOperationId.put(operationId, item);
+			}
+			merged = new ArrayList<>(existing.size() + toSave.size());
+			merged.addAll(existing);
+			merged.addAll(toSave);
 		}
 
 		refreshBatchCounters(batch, items);
 
 		if (!batch.isConfirmable()) {
 			batch.setErrorCode("IMPORT_BATCH_NOT_CONFIRMABLE");
-			batch.setErrorMessage("Import batch has invalid or conflicting rows; no operations were saved");
+			batch.setErrorMessage("Import batch has no confirmable NEW rows; no operations were saved");
 			batchRepository.save(batch);
 			itemRepository.saveAll(items);
 			return toResponse(batch, items, instruments);
@@ -581,39 +612,47 @@ public class OperationImportService {
 			OperationImportBatch batch,
 			List<OperationImportItem> items
 	) {
-		List<OperationImportItem> candidates = items.stream()
-				.filter(i -> i.getStatus() == ImportItemStatus.NEW)
-				.toList();
-		if (candidates.isEmpty()) {
-			return;
-		}
-
-		Instant createdAt = Instant.now();
-		Map<UUID, OperationImportItem> byProvisionalId = new LinkedHashMap<>();
-		List<PortfolioOperation> provisional = new ArrayList<>(candidates.size());
-		for (OperationImportItem item : candidates) {
-			UUID provisionalId = UUID.randomUUID();
-			PortfolioOperation op = toPortfolioOperation(
-					provisionalId,
-					accountId,
-					batch,
-					item,
-					createdAt
-			);
-			provisional.add(op);
-			byProvisionalId.put(provisionalId, item);
-		}
-
 		List<PortfolioOperation> existing = operationRepository.findAllByAccountIdOrdered(accountId);
-		List<PortfolioOperation> merged = new ArrayList<>(existing.size() + provisional.size());
-		merged.addAll(existing);
-		merged.addAll(provisional);
+		Instant createdAt = Instant.now();
 
-		TimelineFailure failure = timelineValidator.findFirstFailure(openingState, merged);
-		if (failure == null) {
-			return;
+		while (true) {
+			List<OperationImportItem> candidates = items.stream()
+					.filter(i -> i.getStatus() == ImportItemStatus.NEW)
+					.toList();
+			if (candidates.isEmpty()) {
+				return;
+			}
+
+			Map<UUID, OperationImportItem> byProvisionalId = new LinkedHashMap<>();
+			List<PortfolioOperation> provisional = new ArrayList<>(candidates.size());
+			for (OperationImportItem item : candidates) {
+				UUID provisionalId = UUID.randomUUID();
+				PortfolioOperation op = toPortfolioOperation(
+						provisionalId,
+						accountId,
+						batch,
+						item,
+						createdAt
+				);
+				provisional.add(op);
+				byProvisionalId.put(provisionalId, item);
+			}
+
+			List<PortfolioOperation> merged = new ArrayList<>(existing.size() + provisional.size());
+			merged.addAll(existing);
+			merged.addAll(provisional);
+
+			TimelineFailure failure = timelineValidator.findFirstFailure(openingState, merged);
+			if (failure == null) {
+				return;
+			}
+			int conflictBefore = (int) items.stream().filter(i -> i.getStatus() == ImportItemStatus.CONFLICT).count();
+			attributeTimelineFailure(failure, byProvisionalId, provisional);
+			int conflictAfter = (int) items.stream().filter(i -> i.getStatus() == ImportItemStatus.CONFLICT).count();
+			if (conflictAfter <= conflictBefore) {
+				return;
+			}
 		}
-		attributeTimelineFailure(failure, byProvisionalId, provisional);
 	}
 
 	private void attributeTimelineFailure(

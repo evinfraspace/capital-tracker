@@ -106,6 +106,16 @@ public class CapitalTrackerProperties {
 		 */
 		private int exportMaxTotalRawBytes = 5_242_880;
 
+		/**
+		 * Max instruments processed in one market-price sync request.
+		 */
+		private int marketPriceMaxInstruments = 100;
+
+		/**
+		 * Max calendar days per GetCandles request (DAY interval). Longer ranges are chunked.
+		 */
+		private int marketPriceMaxChunkDays = 365;
+
 		public boolean isEnabled() {
 			return enabled;
 		}
@@ -190,6 +200,22 @@ public class CapitalTrackerProperties {
 			this.exportMaxTotalRawBytes = exportMaxTotalRawBytes;
 		}
 
+		public int getMarketPriceMaxInstruments() {
+			return marketPriceMaxInstruments;
+		}
+
+		public void setMarketPriceMaxInstruments(int marketPriceMaxInstruments) {
+			this.marketPriceMaxInstruments = marketPriceMaxInstruments;
+		}
+
+		public int getMarketPriceMaxChunkDays() {
+			return marketPriceMaxChunkDays;
+		}
+
+		public void setMarketPriceMaxChunkDays(int marketPriceMaxChunkDays) {
+			this.marketPriceMaxChunkDays = marketPriceMaxChunkDays;
+		}
+
 		@Override
 		public String toString() {
 			return "TInvestProperties{enabled=" + enabled
@@ -202,6 +228,8 @@ public class CapitalTrackerProperties {
 					+ ", pageLimit=" + pageLimit
 					+ ", exportMaxOperationsWithRaw=" + exportMaxOperationsWithRaw
 					+ ", exportMaxTotalRawBytes=" + exportMaxTotalRawBytes
+					+ ", marketPriceMaxInstruments=" + marketPriceMaxInstruments
+					+ ", marketPriceMaxChunkDays=" + marketPriceMaxChunkDays
 					+ '}';
 		}
 	}

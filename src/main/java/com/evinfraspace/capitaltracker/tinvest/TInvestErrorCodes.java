@@ -24,6 +24,8 @@ public final class TInvestErrorCodes {
 	public static final String INSTRUMENT_NOT_FOUND = "INSTRUMENT_NOT_FOUND";
 	public static final String INSTRUMENT_RESPONSE_INVALID = "INSTRUMENT_RESPONSE_INVALID";
 	public static final String INSTRUMENT_UID_MISSING = "INSTRUMENT_UID_MISSING";
+	public static final String T_INVEST_NO_LINKED_INSTRUMENTS = "T_INVEST_NO_LINKED_INSTRUMENTS";
+	public static final String T_INVEST_INSTRUMENT_NOT_LINKED = "T_INVEST_INSTRUMENT_NOT_LINKED";
 
 	private TInvestErrorCodes() {
 	}

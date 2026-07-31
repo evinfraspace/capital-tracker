@@ -125,6 +125,28 @@
 		</form>
 	</section>
 
+	<section class="panel">
+		<h2>Загрузка дневных цен закрытия</h2>
+		<p class="muted">
+			GetCandles (DAY) → close в <code>market_price</code> для всех связанных инструментов.
+			Существующие даты не перезаписываются. Нужен read-only токен и link инструментов.
+		</p>
+		<form method="post" th:action="@{/t-invest/market-prices/sync}" class="form-grid">
+			<label>
+				С
+				<input type="date" name="fromDate" th:value="${defaultFrom}" required/>
+			</label>
+			<label>
+				По (включительно)
+				<input type="date" name="toDate" th:value="${today}" required/>
+			</label>
+			<div>
+				<button type="submit">Загрузить цены закрытия</button>
+			</div>
+		</form>
+		<p class="muted"><a th:href="@{/market-prices}">Открыть список рыночных цен</a></p>
+	</section>
+
 	<section class="panel" th:if="${run != null}">
 		<h2>Результат discovery</h2>
 		<p>

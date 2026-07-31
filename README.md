@@ -116,6 +116,8 @@ GET  /api/t-invest/accounts
 POST /api/t-invest/account-links
 POST /api/t-invest/instrument-links
 POST /api/t-invest/discovery-runs
+POST /api/t-invest/discovery-runs/{runId}/import-preview
+POST /api/t-invest/market-prices/sync
 GET  /api/t-invest/discovery-runs/{runId}
 GET  /api/t-invest/discovery-runs/{runId}/operations?includeRawPayload=false
 GET  /api/t-invest/discovery-runs/{runId}/operations/{operationId}

@@ -281,7 +281,7 @@ class OpeningSnapshotImportIntegrationTest {
 	}
 
 	@Test
-	void confirm_doesNotCreatePartialOperations() throws Exception {
+	void confirm_importsValidRowsAndSkipsConflicts() throws Exception {
 		String suffix = UUID.randomUUID().toString().substring(0, 8);
 		UUID accountId = createAccount("Imp open partial " + suffix, "OTHER", "RUB");
 		UUID instrumentId = createInstrument("IOP" + suffix, "Imp Open Partial", "STOCK", "RUB");
@@ -295,7 +295,7 @@ class OpeningSnapshotImportIntegrationTest {
 				}
 				""".formatted(instrumentId));
 
-		// Batch mixes a valid withdrawal with a sell that exceeds opening qty — not confirmable.
+		// Valid withdrawal + sell that exceeds opening qty — confirm imports only the withdrawal.
 		MvcResult preview = mockMvc.perform(post("/api/operation-imports/preview")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(previewJson(accountId, """
@@ -321,20 +321,20 @@ class OpeningSnapshotImportIntegrationTest {
 								]
 								""".formatted(instrumentId))))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.confirmable").value(false))
+				.andExpect(jsonPath("$.confirmable").value(true))
 				.andExpect(jsonPath("$.items[1].errorCode").value("INSUFFICIENT_POSITION"))
 				.andReturn();
 		UUID batchId = UUID.fromString(
 				objectMapper.readTree(preview.getResponse().getContentAsString()).get("id").asText()
 		);
-		long before = operationRepository.countByAccountId(accountId);
 
 		mockMvc.perform(post("/api/operation-imports/{id}/confirm", batchId))
-				.andExpect(status().isConflict());
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMED"));
 
-		assertThat(operationRepository.countByAccountId(accountId)).isEqualTo(before);
 		assertThat(operationRepository.findAllByAccountIdOrdered(accountId))
-				.noneMatch(o -> "partial-wd".equals(o.getExternalId()) || "partial-sell".equals(o.getExternalId()));
+				.extracting(o -> o.getExternalId())
+				.containsExactly("partial-wd");
 	}
 
 	private JsonNode putSnapshot(UUID accountId, String json) throws Exception {

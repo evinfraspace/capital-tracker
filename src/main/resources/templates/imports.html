@@ -116,7 +116,10 @@
 						th:attr="aria-disabled=${!preview.confirmable()}">
 					Подтвердить импорт
 				</button>
-				<small class="muted" th:if="${!preview.confirmable()}">Кнопка недоступна при ошибках или конфликтах</small>
+				<small class="muted" th:if="${!preview.confirmable()}">Кнопка недоступна: нет строк для импорта (только ошибки/конфликты)</small>
+				<small class="muted" th:if="${preview.confirmable() and (preview.invalidItems() > 0 or preview.conflictItems() > 0)}">
+					Будут импортированы только NEW; ошибки и конфликты останутся вне портфеля
+				</small>
 			</div>
 		</form>
 

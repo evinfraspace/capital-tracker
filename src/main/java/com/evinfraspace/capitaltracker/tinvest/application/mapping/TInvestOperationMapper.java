@@ -65,6 +65,14 @@ public final class TInvestOperationMapper {
 			return error(sourceId, "OPERATION_STATE_INVALID", "operation state is missing or unspecified");
 		}
 
+		// Child BROKER_FEE rows duplicate parent.commission; parent maps Variant B FEE instead.
+		if (isChildBrokerFee(operation)) {
+			return new TInvestMappingResult.Ignored(
+					sourceId,
+					"broker fee covered by parent trade commission (Variant B)"
+			);
+		}
+
 		UUID instrumentId = context.instrumentId(operation.instrumentUid());
 		TInvestOperationClassifier.InstrumentContext instrumentContext = instrumentId == null
 				? TInvestOperationClassifier.InstrumentContext.unlinked(InstrumentFetchStatus.NOT_REQUESTED, null)
@@ -283,20 +291,9 @@ public final class TInvestOperationMapper {
 		}
 		BigDecimal quantity = MoneyMath.quantity(positiveQuantity(operation));
 		BigDecimal unitPrice = MoneyMath.price(positivePrice(operation));
-		if (operation.trades() != null && operation.trades().size() == 1) {
-			TInvestTradeData trade = operation.trades().getFirst();
-			if (trade == null || trade.quantity() == null || trade.quantity().signum() <= 0) {
-				return "single trade has invalid quantity";
-			}
-			if (MoneyMath.quantity(trade.quantity()).compareTo(quantity) != 0) {
-				return "operation quantity differs from single-trade quantity";
-			}
-			if (trade.price() == null || trade.price().value() == null || trade.price().value().signum() <= 0) {
-				return "single trade has invalid price";
-			}
-			if (MoneyMath.price(trade.price().value()).compareTo(unitPrice) != 0) {
-				return "operation price differs from single-trade price";
-			}
+		String tradeIssue = verifyTradesAgainstAggregates(operation, quantity, unitPrice);
+		if (tradeIssue != null) {
+			return tradeIssue;
 		}
 
 		BigDecimal notional = MoneyMath.multiplyMoney(quantity, unitPrice);
@@ -305,15 +302,73 @@ public final class TInvestOperationMapper {
 				hasNonZero(operation.commission()) ? operation.commission().value().abs() : BigDecimal.ZERO
 		);
 		BigDecimal settlement = MoneyMath.money(notional.add(accrued));
-		BigDecimal expectedPayment = type == OperationType.BUY
+		// Live T-Invest payment is often settlement-only (commission separate / Variant B FEE).
+		// Some payloads include commission in payment (cash-inclusive). Accept either.
+		BigDecimal cashInclusive = type == OperationType.BUY
 				? MoneyMath.money(settlement.add(commission))
 				: MoneyMath.money(settlement.subtract(commission));
+		if (cashInclusive.signum() < 0) {
+			return "expected cash-inclusive payment is negative from quantity, price, accrued interest and commission";
+		}
 		BigDecimal actualPayment = MoneyMath.money(operation.payment().value().abs());
-		if (expectedPayment.signum() < 0 || actualPayment.compareTo(expectedPayment) != 0) {
-			return "payment " + actualPayment + " does not match expected " + expectedPayment
+		boolean matchesSettlement = actualPayment.compareTo(settlement) == 0;
+		boolean matchesCashInclusive = actualPayment.compareTo(cashInclusive) == 0;
+		if (!matchesSettlement && !matchesCashInclusive) {
+			return "payment " + actualPayment
+					+ " does not match settlement " + settlement
+					+ " or cash-inclusive " + cashInclusive
 					+ " from quantity, price, accrued interest and commission";
 		}
 		return null;
+	}
+
+	/**
+	 * Parent quantity/price are authoritative. Trades are evidence: quantities must sum to the
+	 * parent quantity; trade notional must money-match parent notional. Per-leg price equality
+	 * is not required (API often rounds parent vs trade prices differently).
+	 */
+	private static String verifyTradesAgainstAggregates(
+			TInvestOperationData operation,
+			BigDecimal quantity,
+			BigDecimal unitPrice
+	) {
+		if (operation.trades() == null || operation.trades().isEmpty()) {
+			return null;
+		}
+		BigDecimal tradeQtySum = BigDecimal.ZERO;
+		BigDecimal tradeNotional = BigDecimal.ZERO;
+		for (TInvestTradeData trade : operation.trades()) {
+			if (trade == null || trade.quantity() == null || trade.quantity().signum() <= 0) {
+				return "trade has invalid quantity";
+			}
+			if (trade.price() == null || trade.price().value() == null || trade.price().value().signum() <= 0) {
+				return "trade has invalid price";
+			}
+			BigDecimal tradeQty = MoneyMath.quantity(trade.quantity());
+			BigDecimal tradePrice = MoneyMath.price(trade.price().value());
+			tradeQtySum = tradeQtySum.add(tradeQty);
+			tradeNotional = tradeNotional.add(MoneyMath.multiplyMoney(tradeQty, tradePrice));
+		}
+		if (MoneyMath.quantity(tradeQtySum).compareTo(quantity) != 0) {
+			return "operation quantity differs from sum of trade quantities";
+		}
+		BigDecimal parentNotional = MoneyMath.multiplyMoney(quantity, unitPrice);
+		if (MoneyMath.money(tradeNotional).compareTo(parentNotional) != 0) {
+			return "operation notional differs from sum of trade notionals";
+		}
+		return null;
+	}
+
+	private static boolean isChildBrokerFee(TInvestOperationData operation) {
+		if (operation.parentOperationId() == null || operation.parentOperationId().isBlank()) {
+			return false;
+		}
+		String type = normalize(operation.operationType());
+		return "OPERATION_TYPE_BROKER_FEE".equals(type)
+				|| "OPERATION_TYPE_SERVICE_FEE".equals(type)
+				|| "OPERATION_TYPE_SUCCESS_FEE".equals(type)
+				|| "OPERATION_TYPE_OTHER_FEE".equals(type)
+				|| "OPERATION_TYPE_OVER_COM".equals(type);
 	}
 
 	private static BigDecimal absoluteRequired(TInvestMoneyAmount money, String field) {

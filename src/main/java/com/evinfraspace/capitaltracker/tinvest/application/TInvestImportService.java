@@ -130,9 +130,9 @@ public class TInvestImportService {
 		);
 		TInvestMappingBatchResult mapping = mapper.mapBatch(operations, context);
 		TInvestMappingStatistics statistics = mapping.statistics();
+		// Partial import is intentional: review/ignored rows stay out of the batch.
+		// Child broker fees are ignored (covered by Variant B); canceled ops are ignored.
 		boolean completeMapping = !mapping.batch().operations().isEmpty()
-				&& statistics.requiresReview() == 0
-				&& statistics.ignored() == 0
 				&& statistics.mappingErrors() == 0;
 		ImportBatchResponse preview = completeMapping ? operationImportService.preview(mapping.batch()) : null;
 		return new TInvestImportPreviewResult(runId, preview, mapping);

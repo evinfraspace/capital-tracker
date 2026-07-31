@@ -466,7 +466,7 @@ class TInvestDiscoveryIntegrationTest {
 	}
 
 	@Test
-	void partialMappingDoesNotCreateImportBatch() throws Exception {
+	void partialMappingCreatesPreviewFromMappedRowsOnly() throws Exception {
 		seedAccount("acc-partial-import");
 		UUID accountId = createAccount("Partial T-Invest", "T_INVESTMENTS", "RUB");
 		accountService.linkAccount(new LinkExternalAccountRequest("acc-partial-import", accountId));
@@ -486,15 +486,13 @@ class TInvestDiscoveryIntegrationTest {
 				Instant.parse("2025-07-03T00:00:00Z"),
 				Instant.parse("2025-07-04T00:00:00Z")
 		));
-		long batchesBefore = jdbcTemplate.queryForObject("select count(*) from operation_import_batch", Long.class);
 
 		mockMvc.perform(post("/api/t-invest/discovery-runs/{runId}/import-preview", run.id()))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.preview").isEmpty())
+				.andExpect(jsonPath("$.preview.source").value("T_INVESTMENTS"))
+				.andExpect(jsonPath("$.preview.totalItems").value(1))
 				.andExpect(jsonPath("$.statistics.mapped").value(1))
 				.andExpect(jsonPath("$.statistics.ignored").value(1));
-		assertThat(jdbcTemplate.queryForObject("select count(*) from operation_import_batch", Long.class))
-				.isEqualTo(batchesBefore);
 	}
 
 	@Test
