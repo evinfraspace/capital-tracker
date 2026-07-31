@@ -1,0 +1,30 @@
+{
+  "operationType": "OPERATION_TYPE_BUY",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-19T10:15:30Z",
+  "apiOperationId": "unstable-buy-settlement-only",
+  "instrumentUid": "uid-sber",
+  "figi": "BBG004730N88",
+  "ticker": "SBER",
+  "classCode": "TQBR",
+  "paymentAmount": "-1005.00",
+  "paymentCurrency": "rub",
+  "priceAmount": "100.50",
+  "priceCurrency": "rub",
+  "commissionAmount": "-0.50",
+  "commissionCurrency": "rub",
+  "quantity": "10",
+  "quantityDone": "10",
+  "tradeCount": 1,
+  "childOperationCount": 0,
+  "trades": [
+    {
+      "tradeNumber": "trade-settlement-only",
+      "occurredAt": "2026-01-19T10:15:30Z",
+      "quantity": "10",
+      "priceAmount": "100.50",
+      "priceCurrency": "rub"
+    }
+  ],
+  "rawPayload": "{\"type\":\"buy\",\"payment\":\"settlement-only\"}"
+}

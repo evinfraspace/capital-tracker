@@ -1,0 +1,26 @@
+{
+  "operationType": "OPERATION_TYPE_BUY_CARD",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-20T11:00:00Z",
+  "apiOperationId": "unstable-buy-card",
+  "instrumentUid": "uid-sber",
+  "paymentAmount": "-1005.00",
+  "paymentCurrency": "rub",
+  "priceAmount": "100.50",
+  "priceCurrency": "rub",
+  "commissionAmount": "-0.50",
+  "commissionCurrency": "rub",
+  "quantity": "10",
+  "quantityDone": "10",
+  "tradeCount": 1,
+  "childOperationCount": 1,
+  "trades": [
+    {
+      "tradeNumber": "trade-card",
+      "occurredAt": "2026-01-20T11:00:00Z",
+      "quantity": "10",
+      "priceAmount": "100.50",
+      "priceCurrency": "rub"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "operationType": "OPERATION_TYPE_BROKER_FEE",
+  "state": "OPERATION_STATE_EXECUTED",
+  "occurredAt": "2026-01-14T09:00:00Z",
+  "apiOperationId": "unstable-child-fee",
+  "parentOperationId": "unstable-multi-1",
+  "instrumentUid": "uid-sber",
+  "paymentAmount": "-0.60",
+  "paymentCurrency": "rub",
+  "quantity": null,
+  "quantityDone": null,
+  "tradeCount": 0,
+  "childOperationCount": 0,
+  "trades": []
+}
